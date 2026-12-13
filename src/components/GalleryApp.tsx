@@ -14,6 +14,7 @@ import {
   Image as ImageIcon,
   Link2,
   Lock,
+  LogOut,
   MapPin,
   Play,
   RefreshCw,
@@ -78,7 +79,7 @@ function PhotoCard({
       onMouseLeave={() => {
         if (photo.liveVideoId) setLiveActive(false);
       }}
-      className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
+      className={`group relative aspect-square cursor-pointer overflow-hidden rounded-sm sm:rounded-lg bg-zinc-900 ${
         isSelected
           ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
           : ""
@@ -128,13 +129,15 @@ function PhotoCard({
       )}
 
       {/* Always-visible compact size & resolution info */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-1.5 pb-1 pt-4 text-[10px] text-zinc-200">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/25 to-transparent px-1 pb-0.5 pt-3 text-[9px] sm:px-1.5 sm:pb-1 sm:pt-4 sm:text-[10px] text-zinc-200">
         <span className="truncate font-medium">
           {formatSize(photo.sizeBytes)}
-          {photo.width > 0 ? ` • ${photo.width}×${photo.height}` : ""}
+          {photo.width > 0 ? (
+            <span className="hidden sm:inline">{` • ${photo.width}×${photo.height}`}</span>
+          ) : null}
         </span>
         {photo.isFavorite && !selectMode && (
-          <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-500 text-rose-500" />
+          <Heart className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 fill-rose-500 text-rose-500" />
         )}
       </div>
 
@@ -181,7 +184,29 @@ export function GalleryApp() {
 
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    items: Photo[];
+    index: number;
+  } | null>(null);
+  const [hideOnThisDay, setHideOnThisDay] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("fg_hide_on_this_day") === "1") {
+        setHideOnThisDay(true);
+      }
+    } catch {}
+  }, []);
+
+  const toggleHideOnThisDay = () => {
+    setHideOnThisDay((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("fg_hide_on_this_day", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
 
   // Modals / Forms
   const [newAlbumName, setNewAlbumName] = useState("");
@@ -419,7 +444,7 @@ export function GalleryApp() {
     }
   };
 
-  const renderPhotoCard = (p: Photo, globalIdx: number) => (
+  const renderPhotoCard = (p: Photo, globalIdx: number, list: Photo[] = photos) => (
     <PhotoCard
       key={p.id}
       photo={p}
@@ -427,14 +452,14 @@ export function GalleryApp() {
       selectMode={selectMode}
       onClick={() => {
         if (selectMode) toggleSelect(p.id);
-        else setLightboxIndex(globalIdx);
+        else setLightboxState({ items: list, index: globalIdx });
       }}
     />
   );
 
   const renderPhotoGrid = (items: Photo[]) => (
-    <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
-      {items.map((p, idx) => renderPhotoCard(p, idx))}
+    <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
+      {items.map((p, idx) => renderPhotoCard(p, idx, items))}
     </div>
   );
 
@@ -477,22 +502,31 @@ export function GalleryApp() {
             )}
           </div>
 
-          <button
-            onClick={() => {
-              setSelectMode((v) => !v);
-              setSelectedIds(new Set());
-            }}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition ${
-              selectMode
-                ? "bg-amber-500 text-zinc-950"
-                : "bg-zinc-900 text-zinc-200 border border-zinc-800 hover:bg-zinc-800"
-            }`}
-          >
-            <CheckSquare className="h-4 w-4" />
-            <span className="hidden sm:inline">
-              {selectMode ? "Hotovo" : "Vybrat"}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => {
+                setSelectMode((v) => !v);
+                setSelectedIds(new Set());
+              }}
+              className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition ${
+                selectMode
+                  ? "bg-amber-500 text-zinc-950"
+                  : "bg-zinc-900 text-zinc-200 border border-zinc-800 hover:bg-zinc-800"
+              }`}
+            >
+              <CheckSquare className="h-4 w-4" />
+              <span className="hidden sm:inline">
+                {selectMode ? "Hotovo" : "Vybrat"}
+              </span>
+            </button>
+            <a
+              href="/cdn-cgi/access/logout"
+              title="Odhlásit se z Cloudflare Access"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
 
         {/* Desktop Navigation */}
@@ -527,119 +561,128 @@ export function GalleryApp() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
+      <main className="mx-auto max-w-7xl px-1.5 py-2.5 sm:px-6 sm:py-6">
         {tab !== "settings" && (
-          <div className="mb-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
-                    [
-                      "image",
-                      `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
-                      ImageIcon,
-                    ],
-                    ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
-                  ] as const
-                ).map(([val, label, Icon]) => (
-                  <button
-                    key={val}
-                    onClick={() => setMediaFilter(val)}
-                    className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                      mediaFilter === val
-                        ? "bg-amber-500 text-zinc-950"
-                        : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                  </button>
+          <div className="mb-3 sm:mb-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {(
+              [
+                ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
+                [
+                  "image",
+                  `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
+                  ImageIcon,
+                ],
+                ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
+              ] as const
+            ).map(([val, label, Icon]) => (
+              <button
+                key={val}
+                onClick={() => setMediaFilter(val)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  mediaFilter === val
+                    ? "bg-amber-500 text-zinc-950"
+                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+
+            {years.length > 0 && (
+              <select
+                value={yearFilter}
+                onChange={(e) => {
+                  setYearFilter(e.target.value);
+                  if (!e.target.value) setMonthFilter("");
+                }}
+                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+              >
+                <option value="">Všechny roky</option>
+                {years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
                 ))}
-              </div>
+              </select>
+            )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                {years.length > 0 && (
-                  <select
-                    value={yearFilter}
-                    onChange={(e) => {
-                      setYearFilter(e.target.value);
-                      if (!e.target.value) setMonthFilter("");
-                    }}
-                    className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-                  >
-                    <option value="">Všechny roky</option>
-                    {years.map((y) => (
-                      <option key={y} value={y}>
-                        Rok {y}
-                      </option>
-                    ))}
-                  </select>
-                )}
+            {yearFilter && (
+              <select
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+              >
+                <option value="">Všechny měsíce</option>
+                {MONTHS_CS.map(([m, label]) => (
+                  <option key={m} value={m}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
 
-                {yearFilter && (
-                  <select
-                    value={monthFilter}
-                    onChange={(e) => setMonthFilter(e.target.value)}
-                    className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-                  >
-                    <option value="">Všechny měsíce</option>
-                    {MONTHS_CS.map(([m, label]) => (
-                      <option key={m} value={m}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                )}
+            <select
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(e.target.value as "newest" | "oldest" | "largest")
+              }
+              className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+            >
+              <option value="newest">Nejnovější</option>
+              <option value="oldest">Nejstarší</option>
+              <option value="largest">Největší</option>
+            </select>
 
-                <select
-                  value={sortBy}
-                  onChange={(e) =>
-                    setSortBy(e.target.value as "newest" | "oldest" | "largest")
-                  }
-                  className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="newest">Nejnovější</option>
-                  <option value="oldest">Nejstarší</option>
-                  <option value="largest">Největší soubor</option>
-                </select>
-              </div>
-            </div>
+            {onThisDayPhotos.length > 0 && tab === "timeline" && hideOnThisDay && (
+              <button
+                onClick={toggleHideOnThisDay}
+                className="flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300"
+              >
+                <Sparkles className="h-3 w-3" />
+                Vzpomínky ({onThisDayPhotos.length})
+              </button>
+            )}
           </div>
         )}
 
         {/* Timeline Tab */}
         {tab === "timeline" && (
-          <div className="space-y-6">
-            {onThisDayPhotos.length > 0 && !search && (
-              <section className="rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-zinc-900 p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+          <div className="space-y-4 sm:space-y-6">
+            {onThisDayPhotos.length > 0 && !search && !hideOnThisDay && (
+              <section className="rounded-xl sm:rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-zinc-900 p-2.5 sm:p-4">
+                <div className="mb-2 sm:mb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 sm:gap-2">
                     <Sparkles className="h-4 w-4 text-amber-400" />
-                    <h2 className="text-sm font-semibold text-white">
+                    <h2 className="text-xs sm:text-sm font-semibold text-white">
                       Tento den před lety
                     </h2>
+                    <span className="text-[11px] text-amber-300/80">
+                      ({onThisDayPhotos.length})
+                    </span>
                   </div>
-                  <span className="text-xs text-amber-300/80">
-                    {onThisDayPhotos.length} vzpomínek
-                  </span>
+                  <button
+                    onClick={toggleHideOnThisDay}
+                    className="rounded-full bg-zinc-800/80 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-700 hover:text-white"
+                  >
+                    Skrýt
+                  </button>
                 </div>
-                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
-                  {onThisDayPhotos.map((p) => (
+                <div className="flex gap-1.5 sm:gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {onThisDayPhotos.map((p, idx) => (
                     <button
                       key={p.id}
-                      onClick={() => {
-                        const idx = photos.findIndex((x) => x.id === p.id);
-                        if (idx >= 0) setLightboxIndex(idx);
-                      }}
-                      className="group relative h-28 w-28 shrink-0 overflow-hidden rounded-xl bg-zinc-900"
+                      onClick={() =>
+                        setLightboxState({ items: onThisDayPhotos, index: idx })
+                      }
+                      className="group relative h-20 w-20 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-lg sm:rounded-xl bg-zinc-900"
                     >
                       <img
                         src={`/api/photos/${p.id}/thumb`}
                         alt={p.name}
                         className="h-full w-full object-cover transition group-hover:scale-105"
                       />
-                      <span className="absolute bottom-1 left-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      <span className="absolute bottom-1 left-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         {new Date(p.takenAt).getFullYear()}
                       </span>
                     </button>
@@ -662,10 +705,10 @@ export function GalleryApp() {
                   <h2 className="sticky top-[61px] sm:top-[105px] z-20 inline-block rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-zinc-200 backdrop-blur-md">
                     {monthLabel}
                   </h2>
-                  <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
+                  <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
                     {monthPhotos.map((p) => {
                       const globalIdx = photos.findIndex((x) => x.id === p.id);
-                      return renderPhotoCard(p, globalIdx);
+                      return renderPhotoCard(p, globalIdx, photos);
                     })}
                   </div>
                 </section>
@@ -1098,11 +1141,11 @@ export function GalleryApp() {
       </nav>
 
       {/* Lightbox */}
-      {lightboxIndex !== null && (
+      {lightboxState !== null && (
         <Lightbox
-          photos={photos}
-          initialIndex={lightboxIndex}
-          onClose={() => setLightboxIndex(null)}
+          photos={lightboxState.items}
+          initialIndex={lightboxState.index}
+          onClose={() => setLightboxState(null)}
           onToggleFavorite={handleToggleFavorite}
           onUpdateTags={handleUpdateTags}
         />
