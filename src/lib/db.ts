@@ -1,0 +1,572 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  Album,
+  FolderSummary,
+  GalleryStats,
+  Photo,
+  PhotoComment,
+  ShareLink,
+} from "./types";
+
+export function getDataDir(): string {
+  return process.env.DATA_DIR || path.join(process.cwd(), "data");
+}
+
+export function getThumbCacheDir(): string {
+  const dir = path.join(getDataDir(), "cache", "thumbs");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) return dbInstance;
+
+  const dataDir = getDataDir();
+  fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, "gallery.db");
+
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY,
+      drive_file_id TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      folder_id TEXT NOT NULL,
+      folder_path TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      width INTEGER NOT NULL DEFAULT 0,
+      height INTEGER NOT NULL DEFAULT 0,
+      taken_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      camera_make TEXT,
+      camera_model TEXT,
+      lat REAL,
+      lng REAL,
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      tags TEXT NOT NULL DEFAULT '[]',
+      ai_caption TEXT,
+      ai_objects TEXT NOT NULL DEFAULT '[]',
+      is_demo INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_photos_taken_at ON photos(taken_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_photos_folder_id ON photos(folder_id);
+    CREATE INDEX IF NOT EXISTS idx_photos_favorite ON photos(is_favorite);
+
+    CREATE TABLE IF NOT EXISTS albums (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      cover_photo_id TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS album_photos (
+      album_id TEXT NOT NULL,
+      photo_id TEXT NOT NULL,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (album_id, photo_id),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+      FOREIGN KEY (photo_id) REFERENCES photos(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS photo_comments (
+      id TEXT PRIMARY KEY,
+      photo_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (photo_id) REFERENCES photos(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS share_links (
+      token TEXT PRIMARY KEY,
+      album_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      pin_hash TEXT,
+      expires_at TEXT,
+      created_at TEXT NOT NULL,
+      views INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  dbInstance = db;
+  return db;
+}
+
+function rowToPhoto(row: Record<string, unknown>): Photo {
+  return {
+    id: String(row.id),
+    driveFileId: String(row.drive_file_id),
+    name: String(row.name),
+    mimeType: String(row.mime_type),
+    folderId: String(row.folder_id),
+    folderPath: String(row.folder_path),
+    sizeBytes: Number(row.size_bytes ?? 0),
+    width: Number(row.width ?? 0),
+    height: Number(row.height ?? 0),
+    takenAt: String(row.taken_at),
+    createdAt: String(row.created_at),
+    cameraMake: row.camera_make ? String(row.camera_make) : null,
+    cameraModel: row.camera_model ? String(row.camera_model) : null,
+    lat: row.lat !== null && row.lat !== undefined ? Number(row.lat) : null,
+    lng: row.lng !== null && row.lng !== undefined ? Number(row.lng) : null,
+    isFavorite: Number(row.is_favorite) === 1,
+    tags: safeJsonArray(row.tags),
+    aiCaption: row.ai_caption ? String(row.ai_caption) : null,
+    aiObjects: safeJsonArray(row.ai_objects),
+    isDemo: Number(row.is_demo) === 1,
+  };
+}
+
+function safeJsonArray(val: unknown): string[] {
+  if (typeof val !== "string") return [];
+  try {
+    const parsed = JSON.parse(val);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getSetting(key: string): string | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value FROM settings WHERE key = ?")
+    .get(key) as { value: string } | undefined;
+  return row ? row.value : null;
+}
+
+export function setSetting(key: string, value: string): void {
+  const db = getDb();
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(key, value);
+}
+
+export function isDriveConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID &&
+      process.env.GOOGLE_CLIENT_SECRET &&
+      process.env.GOOGLE_REFRESH_TOKEN
+  );
+}
+
+export function getRootFolderId(): string {
+  return (
+    getSetting("drive_root_folder_id") ||
+    process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID ||
+    "17hygzdLK9irFMJnUjG2btnpoxShFHFjq"
+  );
+}
+
+export interface PhotoQueryOptions {
+  folderId?: string;
+  albumId?: string;
+  favoritesOnly?: boolean;
+  onThisDay?: boolean;
+  hasGps?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (opts.folderId) {
+    conditions.push("p.folder_id = ?");
+    params.push(opts.folderId);
+  }
+  if (opts.favoritesOnly) {
+    conditions.push("p.is_favorite = 1");
+  }
+  if (opts.hasGps) {
+    conditions.push("p.lat IS NOT NULL AND p.lng IS NOT NULL");
+  }
+  if (opts.onThisDay) {
+    const now = new Date();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    conditions.push("substr(p.taken_at, 6, 5) = ?");
+    params.push(`${mm}-${dd}`);
+  }
+  if (opts.search && opts.search.trim()) {
+    const q = `%${opts.search.trim().toLowerCase()}%`;
+    conditions.push(
+      "(lower(p.name) LIKE ? OR lower(p.folder_path) LIKE ? OR lower(p.tags) LIKE ? OR lower(COALESCE(p.ai_caption, '')) LIKE ? OR lower(COALESCE(p.camera_model, '')) LIKE ?)"
+    );
+    params.push(q, q, q, q, q);
+  }
+
+  let joinClause = "";
+  if (opts.albumId) {
+    joinClause = "INNER JOIN album_photos ap ON ap.photo_id = p.id";
+    conditions.push("ap.album_id = ?");
+    params.push(opts.albumId);
+  }
+
+  const whereClause =
+    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const limit = opts.limit ?? 200;
+  const offset = opts.offset ?? 0;
+
+  const sql = `
+    SELECT p.*
+    FROM photos p
+    ${joinClause}
+    ${whereClause}
+    ORDER BY p.taken_at DESC, p.name ASC
+    LIMIT ? OFFSET ?
+  `;
+  params.push(limit, offset);
+
+  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  return rows.map(rowToPhoto);
+}
+
+export function getPhotoById(id: string): Photo | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM photos WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToPhoto(row) : null;
+}
+
+export function upsertPhoto(photo: Omit<Photo, "isFavorite" | "tags" | "aiCaption" | "aiObjects"> & Partial<Pick<Photo, "isFavorite" | "tags" | "aiCaption" | "aiObjects">>): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO photos (
+      id, drive_file_id, name, mime_type, folder_id, folder_path,
+      size_bytes, width, height, taken_at, created_at,
+      camera_make, camera_model, lat, lng, is_favorite, tags, ai_caption, ai_objects, is_demo
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(drive_file_id) DO UPDATE SET
+      name = excluded.name,
+      mime_type = excluded.mime_type,
+      folder_id = excluded.folder_id,
+      folder_path = excluded.folder_path,
+      size_bytes = excluded.size_bytes,
+      width = excluded.width,
+      height = excluded.height,
+      taken_at = excluded.taken_at,
+      camera_make = COALESCE(excluded.camera_make, photos.camera_make),
+      camera_model = COALESCE(excluded.camera_model, photos.camera_model),
+      lat = COALESCE(excluded.lat, photos.lat),
+      lng = COALESCE(excluded.lng, photos.lng),
+      is_demo = excluded.is_demo
+  `).run(
+    photo.id,
+    photo.driveFileId,
+    photo.name,
+    photo.mimeType,
+    photo.folderId,
+    photo.folderPath,
+    photo.sizeBytes,
+    photo.width,
+    photo.height,
+    photo.takenAt,
+    photo.createdAt,
+    photo.cameraMake,
+    photo.cameraModel,
+    photo.lat,
+    photo.lng,
+    photo.isFavorite ? 1 : 0,
+    JSON.stringify(photo.tags ?? []),
+    photo.aiCaption ?? null,
+    JSON.stringify(photo.aiObjects ?? []),
+    photo.isDemo ? 1 : 0
+  );
+}
+
+export function toggleFavorite(photoId: string): boolean {
+  const db = getDb();
+  const current = db
+    .prepare("SELECT is_favorite FROM photos WHERE id = ?")
+    .get(photoId) as { is_favorite: number } | undefined;
+  if (!current) return false;
+  const next = current.is_favorite === 1 ? 0 : 1;
+  db.prepare("UPDATE photos SET is_favorite = ? WHERE id = ?").run(next, photoId);
+  return next === 1;
+}
+
+export function updatePhotoTags(photoId: string, tags: string[]): void {
+  const db = getDb();
+  const clean = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean)));
+  db.prepare("UPDATE photos SET tags = ? WHERE id = ?").run(
+    JSON.stringify(clean),
+    photoId
+  );
+}
+
+export function getFolders(): FolderSummary[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`
+      SELECT
+        folder_id AS id,
+        folder_path AS path,
+        COUNT(*) AS photo_count,
+        MAX(taken_at) AS latest_taken_at,
+        (
+          SELECT id FROM photos p2
+          WHERE p2.folder_id = photos.folder_id
+          ORDER BY p2.is_favorite DESC, p2.taken_at DESC
+          LIMIT 1
+        ) AS cover_photo_id
+      FROM photos
+      GROUP BY folder_id, folder_path
+      ORDER BY latest_taken_at DESC
+    `)
+    .all() as Record<string, unknown>[];
+
+  return rows.map((r) => {
+    const folderPath = String(r.path);
+    const segments = folderPath.split("/").filter(Boolean);
+    return {
+      id: String(r.id),
+      name: segments[segments.length - 1] || folderPath,
+      path: folderPath,
+      photoCount: Number(r.photo_count),
+      coverPhotoId: String(r.cover_photo_id),
+      latestTakenAt: String(r.latest_taken_at),
+    };
+  });
+}
+
+export function getAlbums(): Album[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`
+      SELECT
+        a.*,
+        COUNT(ap.photo_id) AS photo_count,
+        COALESCE(
+          a.cover_photo_id,
+          (SELECT photo_id FROM album_photos ap2 WHERE ap2.album_id = a.id ORDER BY ap2.added_at DESC LIMIT 1)
+        ) AS resolved_cover
+      FROM albums a
+      LEFT JOIN album_photos ap ON ap.album_id = a.id
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+    `)
+    .all() as Record<string, unknown>[];
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    description: String(r.description ?? ""),
+    coverPhotoId: r.resolved_cover ? String(r.resolved_cover) : null,
+    photoCount: Number(r.photo_count ?? 0),
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function createAlbum(name: string, description = ""): Album {
+  const db = getDb();
+  const id = `alb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO albums (id, name, description, created_at) VALUES (?, ?, ?, ?)"
+  ).run(id, name.trim(), description.trim(), createdAt);
+  return {
+    id,
+    name: name.trim(),
+    description: description.trim(),
+    coverPhotoId: null,
+    photoCount: 0,
+    createdAt,
+  };
+}
+
+export function addPhotosToAlbum(albumId: string, photoIds: string[]): void {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    "INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_at) VALUES (?, ?, ?)"
+  );
+  for (const photoId of photoIds) {
+    stmt.run(albumId, photoId, now);
+  }
+}
+
+export function getComments(photoId: string): PhotoComment[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM photo_comments WHERE photo_id = ? ORDER BY created_at ASC"
+    )
+    .all(photoId) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    photoId: String(r.photo_id),
+    author: String(r.author),
+    text: String(r.text),
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function addComment(
+  photoId: string,
+  author: string,
+  text: string
+): PhotoComment {
+  const db = getDb();
+  const id = `cmt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO photo_comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(id, photoId, author.trim() || "Rodina", text.trim(), createdAt);
+  return { id, photoId, author: author.trim() || "Rodina", text: text.trim(), createdAt };
+}
+
+export function getShareLinks(): ShareLink[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`
+      SELECT s.*, a.name AS album_name
+      FROM share_links s
+      LEFT JOIN albums a ON a.id = s.album_id
+      ORDER BY s.created_at DESC
+    `)
+    .all() as Record<string, unknown>[];
+  return rows.map((r) => ({
+    token: String(r.token),
+    albumId: String(r.album_id),
+    albumName: r.album_name ? String(r.album_name) : undefined,
+    title: String(r.title),
+    hasPin: Boolean(r.pin_hash),
+    expiresAt: r.expires_at ? String(r.expires_at) : null,
+    createdAt: String(r.created_at),
+    views: Number(r.views ?? 0),
+  }));
+}
+
+export function createShareLink(
+  albumId: string,
+  title: string,
+  pin?: string,
+  expiresInDays?: number
+): ShareLink {
+  const db = getDb();
+  const token = `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 8)}`;
+  const createdAt = new Date().toISOString();
+  const expiresAt =
+    expiresInDays && expiresInDays > 0
+      ? new Date(Date.now() + expiresInDays * 86400_000).toISOString()
+      : null;
+  const pinHash = pin && pin.trim() ? simpleHash(pin.trim()) : null;
+
+  db.prepare(
+    "INSERT INTO share_links (token, album_id, title, pin_hash, expires_at, created_at, views) VALUES (?, ?, ?, ?, ?, ?, 0)"
+  ).run(token, albumId, title.trim(), pinHash, expiresAt, createdAt);
+
+  return {
+    token,
+    albumId,
+    title: title.trim(),
+    hasPin: Boolean(pinHash),
+    expiresAt,
+    createdAt,
+    views: 0,
+  };
+}
+
+export function verifyShareLink(
+  token: string,
+  pin?: string
+): { valid: boolean; reason?: string; link?: ShareLink } {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT s.*, a.name AS album_name FROM share_links s LEFT JOIN albums a ON a.id = s.album_id WHERE s.token = ?`
+    )
+    .get(token) as Record<string, unknown> | undefined;
+  if (!row) return { valid: false, reason: "Odkaz neexistuje." };
+
+  if (row.expires_at && new Date(String(row.expires_at)) < new Date()) {
+    return { valid: false, reason: "Platnost odkazu vypršela." };
+  }
+
+  const link: ShareLink = {
+    token: String(row.token),
+    albumId: String(row.album_id),
+    albumName: row.album_name ? String(row.album_name) : undefined,
+    title: String(row.title),
+    hasPin: Boolean(row.pin_hash),
+    expiresAt: row.expires_at ? String(row.expires_at) : null,
+    createdAt: String(row.created_at),
+    views: Number(row.views ?? 0),
+  };
+
+  if (row.pin_hash) {
+    if (!pin || simpleHash(pin.trim()) !== String(row.pin_hash)) {
+      return { valid: false, reason: "PIN_REQUIRED", link };
+    }
+  }
+
+  db.prepare("UPDATE share_links SET views = views + 1 WHERE token = ?").run(token);
+  return { valid: true, link };
+}
+
+function simpleHash(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+export function getGalleryStats(): GalleryStats {
+  const db = getDb();
+  const counts = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS videos,
+        SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END) AS favorites,
+        SUM(CASE WHEN lat IS NOT NULL AND lng IS NOT NULL THEN 1 ELSE 0 END) AS with_gps,
+        SUM(size_bytes) AS total_size,
+        SUM(CASE WHEN is_demo = 1 THEN 1 ELSE 0 END) AS demo_count
+      FROM photos
+    `)
+    .get() as Record<string, unknown>;
+
+  const folderCount = (
+    db.prepare("SELECT COUNT(DISTINCT folder_id) AS c FROM photos").get() as { c: number }
+  ).c;
+  const albumCount = (
+    db.prepare("SELECT COUNT(*) AS c FROM albums").get() as { c: number }
+  ).c;
+
+  return {
+    totalPhotos: Number(counts.total ?? 0),
+    totalVideos: Number(counts.videos ?? 0),
+    totalFavorites: Number(counts.favorites ?? 0),
+    totalFolders: Number(folderCount ?? 0),
+    totalAlbums: Number(albumCount ?? 0),
+    totalWithGps: Number(counts.with_gps ?? 0),
+    totalSizeBytes: Number(counts.total_size ?? 0),
+    driveConfigured: isDriveConfigured(),
+    rootFolderId: getRootFolderId(),
+    lastSyncAt: getSetting("last_sync_at"),
+    demoMode: !isDriveConfigured() || Number(counts.demo_count ?? 0) > 0,
+  };
+}

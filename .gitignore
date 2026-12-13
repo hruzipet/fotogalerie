@@ -1,0 +1,8 @@
+node_modules/
+.next/
+data/
+.env
+.env.local
+k8s/secret.yaml
+*.log
+.DS_Store

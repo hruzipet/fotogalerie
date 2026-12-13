@@ -1,0 +1,16 @@
+{
+  "name": "Rodinná Fotogalerie",
+  "short_name": "Fotogalerie",
+  "description": "Rodinné fotky a videa z Google Drive",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
