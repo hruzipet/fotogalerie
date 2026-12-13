@@ -249,6 +249,8 @@ export function GalleryApp() {
   const [newAlbumName, setNewAlbumName] = useState("");
   const [newAlbumDesc, setNewAlbumDesc] = useState("");
   const [shareModalAlbum, setShareModalAlbum] = useState<Album | null>(null);
+  const [showAddToAlbumModal, setShowAddToAlbumModal] = useState(false);
+  const [quickAlbumName, setQuickAlbumName] = useState("");
   const [sharePin, setSharePin] = useState("");
   const [shareDays, setShareDays] = useState("14");
   const [rootFolderInput, setRootFolderInput] = useState("");
@@ -496,6 +498,55 @@ export function GalleryApp() {
       setSelectedIds(new Set());
       setSelectMode(false);
       loadData();
+    }
+  };
+
+  const handleAddSelectedToAlbum = async (albumId: string) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const res = await fetch("/api/albums", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "addPhotos",
+        albumId,
+        photoIds: ids,
+      }),
+    });
+    if (res.ok) {
+      setShowAddToAlbumModal(false);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      setSearch("");
+      setPlaceSearch(false);
+      setMatchedPlace(null);
+      setTab("albums");
+      setActiveAlbumId(albumId);
+    }
+  };
+
+  const handleQuickCreateAndAddAlbum = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAlbumName.trim()) return;
+    const res = await fetch("/api/albums", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: quickAlbumName,
+        photoIds: Array.from(selectedIds),
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setQuickAlbumName("");
+      setShowAddToAlbumModal(false);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      setSearch("");
+      setPlaceSearch(false);
+      setMatchedPlace(null);
+      setTab("albums");
+      setActiveAlbumId(data.album?.id || null);
     }
   };
 
@@ -1378,14 +1429,75 @@ export function GalleryApp() {
             {zipLoading ? "Balím ZIP…" : "Stáhnout ZIP"}
           </button>
           <button
-            onClick={() => {
-              setTab("albums");
-              setActiveAlbumId(null);
-            }}
+            onClick={() => setShowAddToAlbumModal(true)}
             className="rounded-full bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
           >
             Do alba
           </button>
+        </div>
+      )}
+
+      {/* Add to Album Modal */}
+      {showAddToAlbumModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">
+                Přidat {selectedIds.size} vybraných do alba
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddToAlbumModal(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {albums.length > 0 && (
+              <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                <p className="text-xs font-medium text-zinc-400">
+                  Vybrat existující album:
+                </p>
+                {albums.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => handleAddSelectedToAlbum(a.id)}
+                    className="flex w-full items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5 text-left text-sm text-white hover:border-amber-500/50 hover:bg-zinc-800"
+                  >
+                    <span className="truncate font-medium">{a.name}</span>
+                    <span className="text-xs text-amber-400">
+                      {a.photoCount} fotek
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleQuickCreateAndAddAlbum}
+              className="space-y-2.5 border-t border-zinc-800 pt-3"
+            >
+              <label className="block text-xs font-medium text-zinc-400">
+                Nebo vytvořit nové album:
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={quickAlbumName}
+                  onChange={(e) => setQuickAlbumName(e.target.value)}
+                  placeholder="Název nového alba…"
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-400"
+                >
+                  Přidat
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
