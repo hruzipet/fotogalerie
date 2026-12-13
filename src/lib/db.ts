@@ -453,6 +453,40 @@ export function getMonthSummaries(
     });
 }
 
+export function getOnThisDayPhotos(
+  maxPerYear = 2,
+  maxTotal = 30
+): Photo[] {
+  const db = getDb();
+  const now = new Date();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mmdd = `${mm}-${dd}`;
+
+  const rows = db
+    .prepare(`
+      SELECT *
+      FROM photos
+      WHERE is_live_companion = 0 AND substr(taken_at, 6, 5) = ?
+      ORDER BY substr(taken_at, 1, 4) DESC, is_favorite DESC, taken_at DESC
+    `)
+    .all(mmdd) as Record<string, unknown>[];
+
+  const perYearCount = new Map<string, number>();
+  const picked: Photo[] = [];
+
+  for (const row of rows) {
+    const year = String(row.taken_at).slice(0, 4);
+    const cnt = perYearCount.get(year) ?? 0;
+    if (cnt >= maxPerYear) continue;
+    perYearCount.set(year, cnt + 1);
+    picked.push(rowToPhoto(row));
+    if (picked.length >= maxTotal) break;
+  }
+
+  return picked;
+}
+
 export function getAvailableYears(): string[] {
   const db = getDb();
   const rows = db

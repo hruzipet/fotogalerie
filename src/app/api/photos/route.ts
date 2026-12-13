@@ -7,6 +7,7 @@ import {
   getGalleryStats,
   getGpsClusters,
   getMonthSummaries,
+  getOnThisDayPhotos,
   queryPhotos,
   type PhotoQueryOptions,
 } from "@/lib/db";
@@ -81,7 +82,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const onThisDayPhotos = queryPhotos({ onThisDay: true, limit: 20 });
+  const onThisDayPhotos = getOnThisDayPhotos(2, 30);
   const folders = getFolders();
   const stats = getGalleryStats();
   const years = getAvailableYears();
