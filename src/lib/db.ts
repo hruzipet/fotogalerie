@@ -118,6 +118,12 @@ export function getDb(): DatabaseSync {
       "ALTER TABLE photos ADD COLUMN is_live_companion INTEGER NOT NULL DEFAULT 0;"
     );
   }
+  if (!colNames.has("ai_embedding")) {
+    db.exec("ALTER TABLE photos ADD COLUMN ai_embedding BLOB;");
+  }
+  if (!colNames.has("ai_model")) {
+    db.exec("ALTER TABLE photos ADD COLUMN ai_model TEXT;");
+  }
 
   dbInstance = db;
   reconcileLivePhotos(db);
@@ -333,9 +339,9 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
   if (opts.search && opts.search.trim()) {
     const q = `%${opts.search.trim().toLowerCase()}%`;
     conditions.push(
-      "(lower(p.name) LIKE ? OR lower(p.folder_path) LIKE ? OR lower(p.tags) LIKE ? OR lower(COALESCE(p.ai_caption, '')) LIKE ? OR lower(COALESCE(p.camera_model, '')) LIKE ?)"
+      "(lower(p.name) LIKE ? OR lower(p.folder_path) LIKE ? OR lower(p.tags) LIKE ? OR lower(p.ai_objects) LIKE ? OR lower(COALESCE(p.ai_caption, '')) LIKE ? OR lower(COALESCE(p.camera_model, '')) LIKE ?)"
     );
-    params.push(q, q, q, q, q);
+    params.push(q, q, q, q, q, q);
   }
 
   let joinClause = "";
@@ -476,6 +482,119 @@ export function getGpsClusters(): GpsCluster[] {
     count: Number(r.cnt),
     coverPhotoId: String(r.cover_id),
   }));
+}
+
+export function getPendingAiPhotos(limit = 64): {
+  photos: { id: string; name: string }[];
+  totalPending: number;
+  totalIndexed: number;
+  totalImages: number;
+} {
+  const db = getDb();
+  const counts = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total_images,
+        SUM(CASE WHEN ai_embedding IS NOT NULL THEN 1 ELSE 0 END) AS total_indexed,
+        SUM(CASE WHEN ai_embedding IS NULL THEN 1 ELSE 0 END) AS total_pending
+      FROM photos
+      WHERE is_live_companion = 0 AND mime_type LIKE 'image/%'
+    `)
+    .get() as {
+    total_images: number;
+    total_indexed: number;
+    total_pending: number;
+  };
+
+  const photos = db
+    .prepare(`
+      SELECT id, name
+      FROM photos
+      WHERE is_live_companion = 0 AND mime_type LIKE 'image/%' AND ai_embedding IS NULL
+      ORDER BY taken_at DESC
+      LIMIT ?
+    `)
+    .all(limit) as { id: string; name: string }[];
+
+  return {
+    photos,
+    totalPending: Number(counts?.total_pending ?? 0),
+    totalIndexed: Number(counts?.total_indexed ?? 0),
+    totalImages: Number(counts?.total_images ?? 0),
+  };
+}
+
+export function saveAiEmbeddings(
+  model: string,
+  items: {
+    id: string;
+    embedding: number[];
+    tags?: string[];
+    caption?: string;
+  }[]
+): number {
+  const db = getDb();
+  const stmt = db.prepare(`
+    UPDATE photos
+    SET ai_embedding = ?, ai_model = ?, ai_objects = ?, ai_caption = COALESCE(?, ai_caption)
+    WHERE id = ?
+  `);
+
+  let updated = 0;
+  db.exec("BEGIN");
+  try {
+    for (const item of items) {
+      if (!Array.isArray(item.embedding) || item.embedding.length === 0) continue;
+      const f32 = new Float32Array(item.embedding);
+      const buf = Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
+      stmt.run(
+        buf,
+        model,
+        JSON.stringify(item.tags ?? []),
+        item.caption ?? null,
+        item.id
+      );
+      updated++;
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return updated;
+}
+
+export function searchByEmbedding(vector: number[], limit = 60): Photo[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM photos WHERE is_live_companion = 0 AND ai_embedding IS NOT NULL"
+    )
+    .all() as Record<string, unknown>[];
+
+  const qNorm = Math.sqrt(vector.reduce((s, v) => s + v * v, 0)) || 1;
+  const scored: { score: number; row: Record<string, unknown> }[] = [];
+
+  for (const row of rows) {
+    const raw = row.ai_embedding as Uint8Array;
+    if (!raw || raw.byteLength !== vector.length * 4) continue;
+    const f32 = new Float32Array(
+      raw.buffer,
+      raw.byteOffset,
+      raw.byteLength / 4
+    );
+    let dot = 0;
+    let dNormSq = 0;
+    for (let i = 0; i < f32.length; i++) {
+      dot += f32[i] * vector[i];
+      dNormSq += f32[i] * f32[i];
+    }
+    const score = dot / (qNorm * (Math.sqrt(dNormSq) || 1));
+    scored.push({ score, row });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((s) => rowToPhoto(s.row));
 }
 
 export function getPhotoById(id: string): Photo | null {

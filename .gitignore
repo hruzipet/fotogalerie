@@ -6,3 +6,4 @@ data/
 k8s/secret.yaml
 *.log
 .DS_Store
+.venv-ai/
