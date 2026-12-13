@@ -135,7 +135,16 @@ export function getDb(): DatabaseSync {
   }
 
   dbInstance = db;
-  reconcileLivePhotos(db);
+  const reconcileVer = db
+    .prepare("SELECT value FROM settings WHERE key = 'live_reconcile_version'")
+    .get() as { value: string } | undefined;
+  if (reconcileVer?.value !== "2") {
+    db.exec("UPDATE photos SET live_video_id = NULL, is_live_companion = 0;");
+    reconcileLivePhotos(db);
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('live_reconcile_version', '2') ON CONFLICT(key) DO UPDATE SET value = '2'"
+    ).run();
+  }
   return db;
 }
 
@@ -143,38 +152,39 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
   const db = dbArg || getDb();
   const rows = db
     .prepare(
-      "SELECT id, folder_id, name, mime_type, taken_at, live_video_id, is_live_companion FROM photos"
+      "SELECT id, folder_id, name, mime_type, size_bytes, taken_at, live_video_id, is_live_companion FROM photos"
     )
     .all() as {
     id: string;
     folder_id: string;
     name: string;
     mime_type: string;
+    size_bytes: number;
     taken_at: string;
     live_video_id: string | null;
     is_live_companion: number;
   }[];
 
-  const normalizeStem = (name: string) =>
-    name
-      .replace(/\.[^.]+$/, "")
-      .replace(/^IMG_E(\d+)/i, "IMG_$1")
-      .replace(/(_\d+|\s*\(\d+\))$/, "")
-      .toLowerCase();
-
   const folderStemKey = (folderId: string, name: string) =>
-    `${folderId}::${normalizeStem(name)}`;
+    `${folderId}::${name.replace(/\.[^.]+$/, "").toLowerCase()}`;
 
-  const movByFolderStem = new Map<string, string>();
-  const movByStem = new Map<string, { id: string; time: number }[]>();
+  const movByFolderStem = new Map<
+    string,
+    { id: string; time: number; size: number }
+  >();
 
   for (const r of rows) {
-    if (r.mime_type.startsWith("video/") && /\.mov$/i.test(r.name)) {
-      movByFolderStem.set(folderStemKey(r.folder_id, r.name), r.id);
-      const stem = normalizeStem(r.name);
-      const t = Date.parse(r.taken_at) || 0;
-      if (!movByStem.has(stem)) movByStem.set(stem, []);
-      movByStem.get(stem)!.push({ id: r.id, time: t });
+    if (
+      r.mime_type.startsWith("video/") &&
+      /\.mov$/i.test(r.name) &&
+      Number(r.size_bytes) > 0 &&
+      Number(r.size_bytes) <= 15 * 1024 * 1024
+    ) {
+      movByFolderStem.set(folderStemKey(r.folder_id, r.name), {
+        id: r.id,
+        time: Date.parse(r.taken_at) || 0,
+        size: Number(r.size_bytes),
+      });
     }
   }
 
@@ -185,29 +195,22 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
     "UPDATE photos SET is_live_companion = 1 WHERE id = ?"
   );
 
-  const SEVEN_DAYS_MS = 7 * 86400_000;
+  const MAX_DIFF_MS = 72 * 3600_000;
 
   db.exec("BEGIN");
   try {
     for (const r of rows) {
       if (r.mime_type.startsWith("image/")) {
-        let matchId = movByFolderStem.get(folderStemKey(r.folder_id, r.name));
-        if (!matchId) {
-          const candidates = movByStem.get(normalizeStem(r.name));
-          if (candidates && candidates.length > 0) {
-            const imgTime = Date.parse(r.taken_at) || 0;
-            const close = candidates.find(
-              (c) => Math.abs(c.time - imgTime) <= SEVEN_DAYS_MS
-            );
-            if (close) matchId = close.id;
-          }
-        }
-        if (matchId) {
-          if (r.live_video_id !== matchId) {
-            updateImg.run(matchId, r.id);
-          }
-          if (r.is_live_companion === 0) {
-            updateMov.run(matchId);
+        const match = movByFolderStem.get(folderStemKey(r.folder_id, r.name));
+        if (match) {
+          const imgTime = Date.parse(r.taken_at) || 0;
+          if (Math.abs(match.time - imgTime) <= MAX_DIFF_MS) {
+            if (r.live_video_id !== match.id) {
+              updateImg.run(match.id, r.id);
+            }
+            if (r.is_live_companion === 0) {
+              updateMov.run(match.id);
+            }
           }
         }
       }
