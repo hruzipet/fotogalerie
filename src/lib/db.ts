@@ -55,7 +55,9 @@ export function getDb(): DatabaseSync {
       tags TEXT NOT NULL DEFAULT '[]',
       ai_caption TEXT,
       ai_objects TEXT NOT NULL DEFAULT '[]',
-      is_demo INTEGER NOT NULL DEFAULT 0
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      live_video_id TEXT,
+      is_live_companion INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE INDEX IF NOT EXISTS idx_photos_taken_at ON photos(taken_at DESC);
@@ -105,8 +107,71 @@ export function getDb(): DatabaseSync {
     );
   `);
 
+  // Safe migrations for existing databases
+  const cols = db.prepare("PRAGMA table_info(photos)").all() as { name: string }[];
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("live_video_id")) {
+    db.exec("ALTER TABLE photos ADD COLUMN live_video_id TEXT;");
+  }
+  if (!colNames.has("is_live_companion")) {
+    db.exec(
+      "ALTER TABLE photos ADD COLUMN is_live_companion INTEGER NOT NULL DEFAULT 0;"
+    );
+  }
+
   dbInstance = db;
+  reconcileLivePhotos(db);
   return db;
+}
+
+export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
+  const db = dbArg || getDb();
+  const rows = db
+    .prepare("SELECT id, folder_id, name, mime_type, live_video_id, is_live_companion FROM photos")
+    .all() as {
+    id: string;
+    folder_id: string;
+    name: string;
+    mime_type: string;
+    live_video_id: string | null;
+    is_live_companion: number;
+  }[];
+
+  const stemKey = (folderId: string, name: string) =>
+    `${folderId}::${name.replace(/\.[^.]+$/, "").toLowerCase()}`;
+
+  const movByStem = new Map<string, string>();
+  for (const r of rows) {
+    if (r.mime_type.startsWith("video/") && /\.mov$/i.test(r.name)) {
+      movByStem.set(stemKey(r.folder_id, r.name), r.id);
+    }
+  }
+
+  const updateImg = db.prepare(
+    "UPDATE photos SET live_video_id = ? WHERE id = ?"
+  );
+  const updateMov = db.prepare(
+    "UPDATE photos SET is_live_companion = 1 WHERE id = ?"
+  );
+
+  db.exec("BEGIN");
+  try {
+    for (const r of rows) {
+      if (r.mime_type.startsWith("image/")) {
+        const matchId = movByStem.get(stemKey(r.folder_id, r.name));
+        if (matchId) {
+          if (r.live_video_id !== matchId) {
+            updateImg.run(matchId, r.id);
+          }
+          updateMov.run(matchId);
+        }
+      }
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 function rowToPhoto(row: Record<string, unknown>): Photo {
@@ -131,6 +196,7 @@ function rowToPhoto(row: Record<string, unknown>): Photo {
     aiCaption: row.ai_caption ? String(row.ai_caption) : null,
     aiObjects: safeJsonArray(row.ai_objects),
     isDemo: Number(row.is_demo) === 1,
+    liveVideoId: row.live_video_id ? String(row.live_video_id) : null,
   };
 }
 
@@ -192,7 +258,7 @@ export interface PhotoQueryOptions {
 
 export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
   const db = getDb();
-  const conditions: string[] = [];
+  const conditions: string[] = ["p.is_live_companion = 0"];
   const params: (string | number)[] = [];
 
   if (opts.folderId) {
@@ -263,34 +329,7 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
   params.push(limit, offset);
 
   const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
-  const photos = rows.map(rowToPhoto);
-
-  // Pair iPhone Live Photos (same folder_id + same filename stem: .jpg/.heic + .mov)
-  const stemKey = (p: Photo) =>
-    `${p.folderId}::${p.name.replace(/\.[^.]+$/, "").toLowerCase()}`;
-
-  const videoByStem = new Map<string, Photo>();
-  for (const p of photos) {
-    if (p.mimeType.startsWith("video/") && /\.mov$/i.test(p.name)) {
-      videoByStem.set(stemKey(p), p);
-    }
-  }
-
-  const pairedVideoIds = new Set<string>();
-  for (const p of photos) {
-    if (p.mimeType.startsWith("image/")) {
-      const match = videoByStem.get(stemKey(p));
-      if (match) {
-        p.liveVideoId = match.id;
-        pairedVideoIds.add(match.id);
-      }
-    }
-  }
-
-  if (opts.mediaType !== "video" && pairedVideoIds.size > 0) {
-    return photos.filter((p) => !pairedVideoIds.has(p.id));
-  }
-  return photos;
+  return rows.map(rowToPhoto);
 }
 
 export function getAvailableYears(): string[] {
@@ -393,6 +432,7 @@ export function getFolders(): FolderSummary[] {
           LIMIT 1
         ) AS cover_photo_id
       FROM photos
+      WHERE is_live_companion = 0
       GROUP BY folder_id, folder_path
       ORDER BY latest_taken_at DESC
     `)
@@ -681,6 +721,7 @@ export function getGalleryStats(): GalleryStats {
         SUM(size_bytes) AS total_size,
         SUM(CASE WHEN is_demo = 1 THEN 1 ELSE 0 END) AS demo_count
       FROM photos
+      WHERE is_live_companion = 0
     `)
     .get() as Record<string, unknown>;
 

@@ -8,6 +8,7 @@ import {
   getRootFolderId,
   getThumbCacheDir,
   isDriveConfigured,
+  reconcileLivePhotos,
   setSetting,
   upsertPhoto,
 } from "./db";
@@ -260,6 +261,7 @@ export async function syncDriveFolder(
 
   try {
     await walk(targetRoot, "NAS_ZALOHA", 0);
+    reconcileLivePhotos();
     setSetting("last_sync_at", new Date().toISOString());
     return { syncedCount, folderCount };
   } catch (err) {
