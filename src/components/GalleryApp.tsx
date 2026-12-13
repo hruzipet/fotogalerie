@@ -32,7 +32,7 @@ import type {
   Photo,
   ShareLink,
 } from "@/lib/types";
-import type { GpsCluster } from "@/lib/db";
+import type { GpsCluster, MonthSummary } from "@/lib/db";
 import { Lightbox } from "./Lightbox";
 
 const PhotoMap = dynamic(
@@ -172,6 +172,11 @@ export function GalleryApp() {
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
   const [stats, setStats] = useState<GalleryStats | null>(null);
   const [years, setYears] = useState<string[]>([]);
+  const [monthSummaries, setMonthSummaries] = useState<MonthSummary[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [colsPerRow, setColsPerRow] = useState(6);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
@@ -207,8 +212,22 @@ export function GalleryApp() {
       if (localStorage.getItem("fg_hide_on_this_day") === "1") {
         setHideOnThisDay(true);
       }
+      const savedRows = Number(localStorage.getItem("fg_rows_per_page"));
+      if (savedRows > 0) setRowsPerPage(savedRows);
     } catch {}
+    const updateCols = () => setColsPerRow(window.innerWidth < 640 ? 3 : 6);
+    updateCols();
+    window.addEventListener("resize", updateCols);
+    return () => window.removeEventListener("resize", updateCols);
   }, []);
+
+  const changeRowsPerPage = (rows: number) => {
+    setRowsPerPage(rows);
+    setPage(1);
+    try {
+      localStorage.setItem("fg_rows_per_page", String(rows));
+    } catch {}
+  };
 
   const toggleHideOnThisDay = () => {
     setHideOnThisDay((prev) => {
@@ -231,9 +250,32 @@ export function GalleryApp() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [zipLoading, setZipLoading] = useState(false);
 
+  const pageSize = rowsPerPage * colsPerRow;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [
+    tab,
+    search,
+    activeFolderId,
+    activeAlbumId,
+    curatedFilter,
+    mapLocation,
+    mediaFilter,
+    yearFilter,
+    monthFilter,
+    sortBy,
+    page,
+    pageSize,
+  ]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     const params = new URLSearchParams();
+    params.set("limit", String(pageSize));
+    params.set("offset", String((page - 1) * pageSize));
     if (search.trim()) params.set("q", search.trim());
     if (mediaFilter !== "all") params.set("type", mediaFilter);
     if (yearFilter) params.set("year", yearFilter);
@@ -265,9 +307,11 @@ export function GalleryApp() {
     if (pRes.ok) {
       const pData = await pRes.json();
       setPhotos(pData.photos || []);
+      setTotalCount(Number(pData.totalCount ?? 0));
       setFolders(pData.folders || []);
       setStats(pData.stats || null);
       setYears(pData.years || []);
+      setMonthSummaries(pData.monthSummaries || []);
       setGpsClusters(pData.clusters || []);
       setOnThisDayPhotos(pData.onThisDayPhotos || []);
       if (pData.stats?.rootFolderId && !rootFolderInput) {
@@ -294,6 +338,8 @@ export function GalleryApp() {
     yearFilter,
     monthFilter,
     sortBy,
+    page,
+    pageSize,
   ]);
 
   useEffect(() => {
@@ -583,85 +629,149 @@ export function GalleryApp() {
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-1.5 py-2.5 sm:px-6 sm:py-6">
         {tab !== "settings" && (
-          <div className="mb-3 sm:mb-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {(
-              [
-                ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
+          <div className="mb-3 sm:mb-4 space-y-2">
+            {/* Row 1: Media type + Sort + Memories */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {(
                 [
-                  "image",
-                  `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
-                  ImageIcon,
-                ],
-                ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
-              ] as const
-            ).map(([val, label, Icon]) => (
-              <button
-                key={val}
-                onClick={() => setMediaFilter(val)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                  mediaFilter === val
-                    ? "bg-amber-500 text-zinc-950"
-                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
+                  ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
+                  [
+                    "image",
+                    `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
+                    ImageIcon,
+                  ],
+                  ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
+                ] as const
+              ).map(([val, label, Icon]) => (
+                <button
+                  key={val}
+                  onClick={() => setMediaFilter(val)}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                    mediaFilter === val
+                      ? "bg-amber-500 text-zinc-950"
+                      : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
 
+              <select
+                value={sortBy}
+                onChange={(e) =>
+                  setSortBy(e.target.value as "newest" | "oldest" | "largest")
+                }
+                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+              >
+                <option value="newest">Nejnovější</option>
+                <option value="oldest">Nejstarší</option>
+                <option value="largest">Největší</option>
+              </select>
+
+              <select
+                value={rowsPerPage}
+                onChange={(e) => changeRowsPerPage(Number(e.target.value))}
+                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+                title="Počet řádků na stránku"
+              >
+                <option value={5}>5 řádků</option>
+                <option value={10}>10 řádků</option>
+                <option value={20}>20 řádků</option>
+                <option value={50}>50 řádků</option>
+              </select>
+
+              {onThisDayPhotos.length > 0 && tab === "timeline" && hideOnThisDay && (
+                <button
+                  onClick={toggleHideOnThisDay}
+                  className="flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Vzpomínky ({onThisDayPhotos.length})
+                </button>
+              )}
+            </div>
+
+            {/* Row 2: Global Years Bar */}
             {years.length > 0 && (
-              <select
-                value={yearFilter}
-                onChange={(e) => {
-                  setYearFilter(e.target.value);
-                  if (!e.target.value) setMonthFilter("");
-                }}
-                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-              >
-                <option value="">Všechny roky</option>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  onClick={() => {
+                    setYearFilter("");
+                    setMonthFilter("");
+                  }}
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
+                    !yearFilter
+                      ? "bg-zinc-100 text-zinc-950"
+                      : "border border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Všechny roky
+                </button>
                 {years.map((y) => (
-                  <option key={y} value={y}>
+                  <button
+                    key={y}
+                    onClick={() => {
+                      setYearFilter(y === yearFilter ? "" : y);
+                      setMonthFilter("");
+                    }}
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
+                      yearFilter === y
+                        ? "bg-zinc-100 text-zinc-950"
+                        : "border border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800"
+                    }`}
+                  >
                     {y}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
             )}
 
-            {yearFilter && (
-              <select
-                value={monthFilter}
-                onChange={(e) => setMonthFilter(e.target.value)}
-                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-              >
-                <option value="">Všechny měsíce</option>
-                {MONTHS_CS.map(([m, label]) => (
-                  <option key={m} value={m}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <select
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(e.target.value as "newest" | "oldest" | "largest")
-              }
-              className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-            >
-              <option value="newest">Nejnovější</option>
-              <option value="oldest">Nejstarší</option>
-              <option value="largest">Největší</option>
-            </select>
-
-            {onThisDayPhotos.length > 0 && tab === "timeline" && hideOnThisDay && (
-              <button
-                onClick={toggleHideOnThisDay}
-                className="flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300"
-              >
-                <Sparkles className="h-3 w-3" />
-                Vzpomínky ({onThisDayPhotos.length})
-              </button>
+            {/* Row 3: Months with Cover Thumbnails when a Year is selected */}
+            {yearFilter && monthSummaries.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                {monthSummaries.map((ms) => {
+                  const label =
+                    MONTHS_CS.find(([m]) => m === ms.month)?.[1] || ms.month;
+                  const isActive = monthFilter === ms.month;
+                  return (
+                    <button
+                      key={ms.month}
+                      onClick={() =>
+                        setMonthFilter(isActive ? "" : ms.month)
+                      }
+                      className={`group flex shrink-0 items-center gap-2 rounded-xl border p-1.5 pr-3 text-left transition ${
+                        isActive
+                          ? "border-amber-400 bg-amber-500/15"
+                          : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="flex -space-x-2">
+                        {ms.coverPhotoIds.slice(0, 3).map((cid) => (
+                          <img
+                            key={cid}
+                            src={`/api/photos/${cid}/thumb`}
+                            alt={label}
+                            className="h-10 w-10 rounded-lg border border-zinc-950 object-cover"
+                          />
+                        ))}
+                      </div>
+                      <div>
+                        <div
+                          className={`text-xs font-semibold ${
+                            isActive ? "text-amber-300" : "text-white"
+                          }`}
+                        >
+                          {label}
+                        </div>
+                        <div className="text-[10px] text-zinc-400">
+                          {ms.count} snímků
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
@@ -1059,6 +1169,40 @@ export function GalleryApp() {
                 </div>
               </div>
             </section>
+          </div>
+        )}
+        {/* Pagination Bar */}
+        {tab !== "settings" && totalCount > 0 && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-xs">
+            <div className="text-zinc-400">
+              Stránka <span className="font-semibold text-white">{page}</span> z{" "}
+              <span className="font-semibold text-white">{totalPages}</span>{" "}
+              <span className="hidden sm:inline">
+                ({totalCount.toLocaleString("cs-CZ")} položek)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setPage((p) => Math.max(1, p - 1));
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                disabled={page <= 1}
+                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+              >
+                ← Předchozí
+              </button>
+              <button
+                onClick={() => {
+                  setPage((p) => Math.min(totalPages, p + 1));
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                disabled={page >= totalPages}
+                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+              >
+                Další →
+              </button>
+            </div>
           </div>
         )}
       </main>

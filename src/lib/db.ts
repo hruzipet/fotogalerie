@@ -127,23 +127,39 @@ export function getDb(): DatabaseSync {
 export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
   const db = dbArg || getDb();
   const rows = db
-    .prepare("SELECT id, folder_id, name, mime_type, live_video_id, is_live_companion FROM photos")
+    .prepare(
+      "SELECT id, folder_id, name, mime_type, taken_at, live_video_id, is_live_companion FROM photos"
+    )
     .all() as {
     id: string;
     folder_id: string;
     name: string;
     mime_type: string;
+    taken_at: string;
     live_video_id: string | null;
     is_live_companion: number;
   }[];
 
-  const stemKey = (folderId: string, name: string) =>
-    `${folderId}::${name.replace(/\.[^.]+$/, "").toLowerCase()}`;
+  const normalizeStem = (name: string) =>
+    name
+      .replace(/\.[^.]+$/, "")
+      .replace(/^IMG_E(\d+)/i, "IMG_$1")
+      .replace(/(_\d+|\s*\(\d+\))$/, "")
+      .toLowerCase();
 
-  const movByStem = new Map<string, string>();
+  const folderStemKey = (folderId: string, name: string) =>
+    `${folderId}::${normalizeStem(name)}`;
+
+  const movByFolderStem = new Map<string, string>();
+  const movByStem = new Map<string, { id: string; time: number }[]>();
+
   for (const r of rows) {
     if (r.mime_type.startsWith("video/") && /\.mov$/i.test(r.name)) {
-      movByStem.set(stemKey(r.folder_id, r.name), r.id);
+      movByFolderStem.set(folderStemKey(r.folder_id, r.name), r.id);
+      const stem = normalizeStem(r.name);
+      const t = Date.parse(r.taken_at) || 0;
+      if (!movByStem.has(stem)) movByStem.set(stem, []);
+      movByStem.get(stem)!.push({ id: r.id, time: t });
     }
   }
 
@@ -154,16 +170,30 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
     "UPDATE photos SET is_live_companion = 1 WHERE id = ?"
   );
 
+  const SEVEN_DAYS_MS = 7 * 86400_000;
+
   db.exec("BEGIN");
   try {
     for (const r of rows) {
       if (r.mime_type.startsWith("image/")) {
-        const matchId = movByStem.get(stemKey(r.folder_id, r.name));
+        let matchId = movByFolderStem.get(folderStemKey(r.folder_id, r.name));
+        if (!matchId) {
+          const candidates = movByStem.get(normalizeStem(r.name));
+          if (candidates && candidates.length > 0) {
+            const imgTime = Date.parse(r.taken_at) || 0;
+            const close = candidates.find(
+              (c) => Math.abs(c.time - imgTime) <= SEVEN_DAYS_MS
+            );
+            if (close) matchId = close.id;
+          }
+        }
         if (matchId) {
           if (r.live_video_id !== matchId) {
             updateImg.run(matchId, r.id);
           }
-          updateMov.run(matchId);
+          if (r.is_live_companion === 0) {
+            updateMov.run(matchId);
+          }
         }
       }
     }
@@ -258,8 +288,11 @@ export interface PhotoQueryOptions {
   offset?: number;
 }
 
-export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
-  const db = getDb();
+function buildPhotoWhere(opts: PhotoQueryOptions): {
+  joinClause: string;
+  whereClause: string;
+  params: (string | number)[];
+} {
   const conditions: string[] = ["p.is_live_companion = 0"];
   const params: (string | number)[] = [];
 
@@ -314,6 +347,22 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
 
   const whereClause =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  return { joinClause, whereClause, params };
+}
+
+export function countPhotos(opts: PhotoQueryOptions = {}): number {
+  const db = getDb();
+  const { joinClause, whereClause, params } = buildPhotoWhere(opts);
+  const row = db
+    .prepare(`SELECT COUNT(*) AS c FROM photos p ${joinClause} ${whereClause}`)
+    .get(...params) as { c: number };
+  return Number(row?.c ?? 0);
+}
+
+export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
+  const db = getDb();
+  const { joinClause, whereClause, params } = buildPhotoWhere(opts);
+
   const limit = opts.limit ?? 200;
   const offset = opts.offset ?? 0;
 
@@ -336,6 +385,55 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
 
   const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
   return rows.map(rowToPhoto);
+}
+
+export interface MonthSummary {
+  month: string;
+  count: number;
+  coverPhotoIds: string[];
+}
+
+export function getMonthSummaries(
+  year: string,
+  mediaType?: "all" | "image" | "video"
+): MonthSummary[] {
+  const db = getDb();
+  const typeCond =
+    mediaType === "image"
+      ? "AND mime_type LIKE 'image/%'"
+      : mediaType === "video"
+        ? "AND mime_type LIKE 'video/%'"
+        : "";
+
+  const rows = db
+    .prepare(`
+      SELECT
+        substr(taken_at, 6, 2) AS m,
+        COUNT(*) AS cnt
+      FROM photos
+      WHERE is_live_companion = 0 AND substr(taken_at, 1, 4) = ? ${typeCond}
+      GROUP BY m
+      ORDER BY m DESC
+    `)
+    .all(year) as { m: string; cnt: number }[];
+
+  const coverStmt = db.prepare(`
+    SELECT id FROM photos
+    WHERE is_live_companion = 0 AND substr(taken_at, 1, 4) = ? AND substr(taken_at, 6, 2) = ? ${typeCond}
+    ORDER BY is_favorite DESC, taken_at DESC
+    LIMIT 3
+  `);
+
+  return rows
+    .filter((r) => /^\d{2}$/.test(r.m))
+    .map((r) => {
+      const covers = coverStmt.all(year, r.m) as { id: string }[];
+      return {
+        month: r.m,
+        count: Number(r.cnt),
+        coverPhotoIds: covers.map((c) => c.id),
+      };
+    });
 }
 
 export function getAvailableYears(): string[] {
