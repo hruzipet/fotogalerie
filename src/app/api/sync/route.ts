@@ -7,7 +7,9 @@ import {
 } from "@/lib/drive";
 
 export async function GET() {
-  return NextResponse.json(getSyncProgress());
+  return NextResponse.json(getSyncProgress(), {
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 
 export async function POST(req: NextRequest) {

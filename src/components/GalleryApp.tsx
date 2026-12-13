@@ -248,6 +248,11 @@ export function GalleryApp() {
   const [rootFolderInput, setRootFolderInput] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [aiStats, setAiStats] = useState<{
+    totalIndexed: number;
+    totalPending: number;
+    totalImages: number;
+  } | null>(null);
   const [zipLoading, setZipLoading] = useState(false);
 
   const pageSize = rowsPerPage * colsPerRow;
@@ -348,6 +353,32 @@ export function GalleryApp() {
     }, 150);
     return () => clearTimeout(t);
   }, [loadData]);
+
+  useEffect(() => {
+    if (tab !== "settings") return;
+    let active = true;
+    const fetchAi = async () => {
+      try {
+        const res = await fetch("/api/ai/pending?limit=1", {
+          cache: "no-store",
+        });
+        if (res.ok && active) {
+          const data = await res.json();
+          setAiStats({
+            totalIndexed: Number(data.totalIndexed ?? 0),
+            totalPending: Number(data.totalPending ?? 0),
+            totalImages: Number(data.totalImages ?? 0),
+          });
+        }
+      } catch {}
+    };
+    fetchAi();
+    const timer = setInterval(fetchAi, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [tab]);
 
   const groupedByMonth = useMemo(() => {
     const groups = new Map<string, Photo[]>();
@@ -480,7 +511,7 @@ export function GalleryApp() {
       }
 
       const poll = async () => {
-        const pRes = await fetch("/api/sync");
+        const pRes = await fetch("/api/sync", { cache: "no-store" });
         if (!pRes.ok) {
           setSyncing(false);
           return;
@@ -1132,33 +1163,69 @@ export function GalleryApp() {
             </section>
 
             <section className="rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 to-zinc-900 p-5 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <Sparkles className="h-5 w-5 text-amber-400" />
-                <h2 className="text-base font-semibold text-white">
-                  AI vyhledávání (Fáze 2)
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="h-5 w-5 text-amber-400" />
+                  <h2 className="text-base font-semibold text-white">
+                    AI vyhledávání (CLIP na MacBooku)
+                  </h2>
+                </div>
+                {aiStats && aiStats.totalImages > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+                    {Math.round(
+                      (aiStats.totalIndexed / aiStats.totalImages) * 100
+                    )}{" "}
+                    %
+                  </span>
+                )}
               </div>
               <p className="text-xs leading-relaxed text-zinc-300">
-                Databáze SQLite už obsahuje sloupce{" "}
+                Lokální CLIP indexátor na tvém MacBooku průběžně ukládá
+                embeddingy a české štítky přímo do databáze galerie. Kdykoliv
+                můžeš indexaci spustit nebo přerušit přes{" "}
                 <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  ai_caption
-                </code>{" "}
-                a{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  ai_objects
+                  ./scripts/run_ai_index.sh
                 </code>
-                . Po nasazení v Kubernetes stačí doplnit{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  GEMINI_API_KEY
-                </code>{" "}
-                a zapnout automatický indexátor scén, osob a vyhledávání
-                přirozeným jazykem.
+                .
               </p>
+
+              {aiStats && aiStats.totalImages > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (aiStats.totalIndexed / aiStats.totalImages) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-zinc-400">
+                    <span>
+                      AI zaindexováno:{" "}
+                      <strong className="text-white">
+                        {aiStats.totalIndexed.toLocaleString("cs-CZ")}
+                      </strong>
+                    </span>
+                    <span>
+                      Zbývá:{" "}
+                      <strong className="text-zinc-200">
+                        {aiStats.totalPending.toLocaleString("cs-CZ")}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
                 <div className="rounded-xl bg-zinc-950/60 p-3">
-                  <div className="text-zinc-400">Indexováno fotek</div>
+                  <div className="text-zinc-400">Celkem položek z Drive</div>
                   <div className="text-lg font-bold text-white">
-                    {stats?.totalPhotos ?? 0}
+                    {(stats?.totalPhotos ?? 0).toLocaleString("cs-CZ")}
                   </div>
                 </div>
                 <div className="rounded-xl bg-zinc-950/60 p-3">
