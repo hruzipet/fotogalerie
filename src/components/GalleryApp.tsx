@@ -286,6 +286,8 @@ export function GalleryApp() {
     pageSize,
   ]);
 
+  const metaLoadedRef = React.useRef(false);
+
   const loadData = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -295,6 +297,8 @@ export function GalleryApp() {
     const params = new URLSearchParams();
     params.set("limit", String(pageSize));
     params.set("offset", String((page - 1) * pageSize));
+    if (metaLoadedRef.current) params.set("meta", "0");
+    if (tab === "folders") params.set("folders", "1");
     if (search.trim()) params.set("q", search.trim());
     if (placeSearch) params.set("place", "1");
     if (mediaFilter !== "all") params.set("type", mediaFilter);
@@ -319,14 +323,10 @@ export function GalleryApp() {
     }
 
     try {
-      const [pRes, aRes, sRes] = await Promise.all([
-        fetch(`/api/photos?${params.toString()}`, {
-          signal: controller.signal,
-          cache: "no-store",
-        }),
-        fetch("/api/albums", { signal: controller.signal }),
-        fetch("/api/share", { signal: controller.signal }),
-      ]);
+      const pRes = await fetch(`/api/photos?${params.toString()}`, {
+        signal: controller.signal,
+        cache: "no-store",
+      });
 
       if (controller.signal.aborted) return;
 
@@ -335,25 +335,35 @@ export function GalleryApp() {
         setPhotos(pData.photos || []);
         setTotalCount(Number(pData.totalCount ?? 0));
         setMatchedPlace(pData.matchedPlace || null);
-        setFolders(pData.folders || []);
-        setStats(pData.stats || null);
-        setYears(pData.years || []);
+        if (pData.folders) setFolders(pData.folders);
+        if (pData.stats) setStats(pData.stats);
+        if (pData.years) setYears(pData.years);
         setMonthSummaries(pData.monthSummaries || []);
         setGpsClusters(pData.clusters || []);
-        setOnThisDayPhotos(pData.onThisDayPhotos || []);
+        if (pData.onThisDayPhotos) setOnThisDayPhotos(pData.onThisDayPhotos);
         if (pData.stats?.rootFolderId && !rootFolderInput) {
           setRootFolderInput(pData.stats.rootFolderId);
         }
       }
-      if (aRes.ok) {
-        const aData = await aRes.json();
-        setAlbums(aData.albums || []);
-      }
-      if (sRes.ok) {
-        const sData = await sRes.json();
-        setShareLinks(sData.links || []);
-      }
       setLoading(false);
+
+      if (!metaLoadedRef.current || tab === "albums") {
+        metaLoadedRef.current = true;
+        const [aRes, sRes] = await Promise.all([
+          fetch("/api/albums", { signal: controller.signal }),
+          fetch("/api/share", { signal: controller.signal }),
+        ]);
+        if (!controller.signal.aborted) {
+          if (aRes.ok) {
+            const aData = await aRes.json();
+            setAlbums(aData.albums || []);
+          }
+          if (sRes.ok) {
+            const sData = await sRes.json();
+            setShareLinks(sData.links || []);
+          }
+        }
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setLoading(false);

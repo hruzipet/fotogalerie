@@ -82,15 +82,20 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const onThisDayPhotos = getOnThisDayPhotos(2, 30);
-  const folders = getFolders({
-    year,
-    month: sp.get("month") || undefined,
-    mediaType,
-    search: placeOnly ? undefined : search,
-  });
-  const stats = getGalleryStats();
-  const years = getAvailableYears();
+  const includeMeta = sp.get("meta") !== "0";
+  const includeFolders = sp.get("folders") === "1" || includeMeta;
+
+  const onThisDayPhotos = includeMeta ? getOnThisDayPhotos(2, 30) : undefined;
+  const folders = includeFolders
+    ? getFolders({
+        year,
+        month: sp.get("month") || undefined,
+        mediaType,
+        search: placeOnly ? undefined : search,
+      })
+    : undefined;
+  const stats = includeMeta ? getGalleryStats() : undefined;
+  const years = includeMeta ? getAvailableYears() : undefined;
   const monthSummaries = year ? getMonthSummaries(year, mediaType) : [];
   const clusters = hasGps ? getGpsClusters() : [];
 
@@ -98,11 +103,11 @@ export async function GET(req: NextRequest) {
     photos,
     totalCount,
     matchedPlace,
-    folders,
-    stats,
-    years,
+    ...(folders !== undefined ? { folders } : {}),
+    ...(stats !== undefined ? { stats } : {}),
+    ...(years !== undefined ? { years } : {}),
     monthSummaries,
     clusters,
-    onThisDayPhotos,
+    ...(onThisDayPhotos !== undefined ? { onThisDayPhotos } : {}),
   });
 }

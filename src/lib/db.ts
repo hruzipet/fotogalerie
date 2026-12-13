@@ -63,6 +63,8 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_photos_taken_at ON photos(taken_at DESC);
     CREATE INDEX IF NOT EXISTS idx_photos_folder_id ON photos(folder_id);
     CREATE INDEX IF NOT EXISTS idx_photos_favorite ON photos(is_favorite);
+    CREATE INDEX IF NOT EXISTS idx_photos_live_taken ON photos(is_live_companion, taken_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_photos_year_month ON photos(substr(taken_at, 1, 4), substr(taken_at, 6, 2), is_live_companion);
 
     CREATE TABLE IF NOT EXISTS albums (
       id TEXT PRIMARY KEY,
@@ -429,31 +431,22 @@ export function getMonthSummaries(
     .prepare(`
       SELECT
         substr(taken_at, 6, 2) AS m,
-        COUNT(*) AS cnt
+        COUNT(*) AS cnt,
+        MAX(id) AS cover_id
       FROM photos
-      WHERE is_live_companion = 0 AND substr(taken_at, 1, 4) = ? ${typeCond}
+      WHERE substr(taken_at, 1, 4) = ? AND is_live_companion = 0 ${typeCond}
       GROUP BY m
       ORDER BY m DESC
     `)
-    .all(year) as { m: string; cnt: number }[];
-
-  const coverStmt = db.prepare(`
-    SELECT id FROM photos
-    WHERE is_live_companion = 0 AND substr(taken_at, 1, 4) = ? AND substr(taken_at, 6, 2) = ? ${typeCond}
-    ORDER BY is_favorite DESC, taken_at DESC
-    LIMIT 3
-  `);
+    .all(year) as { m: string; cnt: number; cover_id: string }[];
 
   return rows
     .filter((r) => /^\d{2}$/.test(r.m))
-    .map((r) => {
-      const covers = coverStmt.all(year, r.m) as { id: string }[];
-      return {
-        month: r.m,
-        count: Number(r.cnt),
-        coverPhotoIds: covers.map((c) => c.id),
-      };
-    });
+    .map((r) => ({
+      month: r.m,
+      count: Number(r.cnt),
+      coverPhotoIds: r.cover_id ? [String(r.cover_id)] : [],
+    }));
 }
 
 export function getOnThisDayPhotos(
