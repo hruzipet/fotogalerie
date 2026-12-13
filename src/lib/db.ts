@@ -527,13 +527,13 @@ export function createShareLink(
   expiresInDays?: number
 ): ShareLink {
   const db = getDb();
-  const token = `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 8)}`;
+  const token = crypto.randomBytes(16).toString("base64url");
   const createdAt = new Date().toISOString();
   const expiresAt =
     expiresInDays && expiresInDays > 0
       ? new Date(Date.now() + expiresInDays * 86400_000).toISOString()
       : null;
-  const pinHash = pin && pin.trim() ? simpleHash(pin.trim()) : null;
+  const pinHash = pin && pin.trim() ? hashPin(pin.trim()) : null;
 
   db.prepare(
     "INSERT INTO share_links (token, album_id, title, pin_hash, expires_at, created_at, views) VALUES (?, ?, ?, ?, ?, ?, 0)"
@@ -578,13 +578,31 @@ export function verifyShareLink(
   };
 
   if (row.pin_hash) {
-    if (!pin || simpleHash(pin.trim()) !== String(row.pin_hash)) {
+    if (!pin || !verifyPinHash(pin.trim(), String(row.pin_hash))) {
       return { valid: false, reason: "PIN_REQUIRED", link };
     }
   }
 
   db.prepare("UPDATE share_links SET views = views + 1 WHERE token = ?").run(token);
   return { valid: true, link };
+}
+
+function hashPin(pin: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(pin, salt, 32).toString("hex");
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPinHash(pin: string, stored: string): boolean {
+  if (stored.startsWith("scrypt$")) {
+    const [, salt, hexHash] = stored.split("$");
+    if (!salt || !hexHash) return false;
+    const derived = crypto.scryptSync(pin, salt, 32);
+    const expected = Buffer.from(hexHash, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  return false;
 }
 
 export function getValidShareLink(token: string): ShareLink | null {
@@ -621,11 +639,14 @@ export function isPhotoInAlbum(albumId: string, photoId: string): boolean {
 }
 
 function getShareSecret(): string {
-  return (
-    process.env.SHARE_COOKIE_SECRET ||
-    process.env.GOOGLE_CLIENT_SECRET ||
-    "fotogalerie-share-secret"
-  );
+  if (process.env.SHARE_COOKIE_SECRET) {
+    return process.env.SHARE_COOKIE_SECRET;
+  }
+  const existing = getSetting("share_cookie_secret");
+  if (existing) return existing;
+  const generated = crypto.randomBytes(32).toString("hex");
+  setSetting("share_cookie_secret", generated);
+  return generated;
 }
 
 export function signShareCookie(token: string): string {
@@ -646,15 +667,6 @@ export function verifyShareCookie(
     Buffer.from(cookieValue),
     Buffer.from(expected)
   );
-}
-
-function simpleHash(input: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16);
 }
 
 export function getGalleryStats(): GalleryStats {
