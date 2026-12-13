@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureDemoSeeded } from "@/lib/demo-seed";
-import { getFolders, getGalleryStats, queryPhotos } from "@/lib/db";
+import {
+  getAvailableYears,
+  getFolders,
+  getGalleryStats,
+  queryPhotos,
+} from "@/lib/db";
 
 export async function GET(req: NextRequest) {
   ensureDemoSeeded();
@@ -9,6 +14,9 @@ export async function GET(req: NextRequest) {
   const typeParam = sp.get("type");
   const mediaType =
     typeParam === "image" || typeParam === "video" ? typeParam : "all";
+  const sortParam = sp.get("sort");
+  const sort =
+    sortParam === "oldest" || sortParam === "largest" ? sortParam : "newest";
 
   const photos = queryPhotos({
     folderId: sp.get("folderId") || undefined,
@@ -17,6 +25,9 @@ export async function GET(req: NextRequest) {
     onThisDay: sp.get("onThisDay") === "1",
     hasGps: sp.get("hasGps") === "1",
     mediaType,
+    year: sp.get("year") || undefined,
+    month: sp.get("month") || undefined,
+    sort,
     search: sp.get("q") || undefined,
     limit: sp.get("limit") ? Number(sp.get("limit")) : 1000,
     offset: sp.get("offset") ? Number(sp.get("offset")) : 0,
@@ -25,11 +36,13 @@ export async function GET(req: NextRequest) {
   const onThisDayPhotos = queryPhotos({ onThisDay: true, limit: 20 });
   const folders = getFolders();
   const stats = getGalleryStats();
+  const years = getAvailableYears();
 
   return NextResponse.json({
     photos,
     folders,
     stats,
+    years,
     onThisDayPhotos,
   });
 }

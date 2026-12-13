@@ -34,6 +34,125 @@ import { Lightbox } from "./Lightbox";
 
 type Tab = "timeline" | "folders" | "albums" | "curated" | "settings";
 
+const MONTHS_CS = [
+  ["01", "Leden"],
+  ["02", "Únor"],
+  ["03", "Březen"],
+  ["04", "Duben"],
+  ["05", "Květen"],
+  ["06", "Červen"],
+  ["07", "Červenec"],
+  ["08", "Srpen"],
+  ["09", "Září"],
+  ["10", "Říjen"],
+  ["11", "Listopad"],
+  ["12", "Prosinec"],
+] as const;
+
+function formatSize(bytes: number): string {
+  if (!bytes) return "";
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+}
+
+function PhotoCard({
+  photo,
+  isSelected,
+  selectMode,
+  onClick,
+}: {
+  photo: Photo;
+  isSelected: boolean;
+  selectMode: boolean;
+  onClick: () => void;
+}) {
+  const [liveActive, setLiveActive] = useState(false);
+  const isVideo = photo.mimeType.startsWith("video/");
+
+  return (
+    <div
+      onClick={onClick}
+      onMouseEnter={() => {
+        if (photo.liveVideoId) setLiveActive(true);
+      }}
+      onMouseLeave={() => {
+        if (photo.liveVideoId) setLiveActive(false);
+      }}
+      className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
+        isSelected
+          ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
+          : ""
+      }`}
+    >
+      <img
+        src={`/api/photos/${photo.id}/thumb`}
+        alt={photo.name}
+        loading="lazy"
+        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+      />
+
+      {liveActive && photo.liveVideoId && (
+        <video
+          src={`/api/photos/${photo.liveVideoId}/file`}
+          autoPlay
+          muted
+          loop
+          playsInline
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+
+      {isVideo && (
+        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
+          <Play className="h-3 w-3 fill-amber-300" />
+          Video
+        </div>
+      )}
+
+      {!isVideo && photo.liveVideoId && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLiveActive((v) => !v);
+          }}
+          className={`absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur-sm transition ${
+            liveActive
+              ? "bg-amber-500 text-zinc-950"
+              : "bg-black/70 text-amber-300"
+          }`}
+          title="Live Photo – najetím nebo klepnutím přehraješ"
+        >
+          LIVE
+        </button>
+      )}
+
+      {/* Always-visible compact size & resolution info */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-1.5 pb-1 pt-4 text-[10px] text-zinc-200">
+        <span className="truncate font-medium">
+          {formatSize(photo.sizeBytes)}
+          {photo.width > 0 ? ` • ${photo.width}×${photo.height}` : ""}
+        </span>
+        {photo.isFavorite && !selectMode && (
+          <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-500 text-rose-500" />
+        )}
+      </div>
+
+      {selectMode && (
+        <div
+          className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full border ${
+            isSelected
+              ? "border-amber-400 bg-amber-400 text-zinc-950"
+              : "border-white/70 bg-black/40 text-transparent"
+          }`}
+        >
+          <Check className="h-3.5 w-3.5 stroke-[3]" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function GalleryApp() {
   const [tab, setTab] = useState<Tab>("timeline");
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -42,6 +161,7 @@ export function GalleryApp() {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
   const [stats, setStats] = useState<GalleryStats | null>(null);
+  const [years, setYears] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
@@ -52,6 +172,11 @@ export function GalleryApp() {
   );
   const [mediaFilter, setMediaFilter] = useState<"all" | "image" | "video">(
     "all"
+  );
+  const [yearFilter, setYearFilter] = useState<string>("");
+  const [monthFilter, setMonthFilter] = useState<string>("");
+  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "largest">(
+    "newest"
   );
 
   const [selectMode, setSelectMode] = useState(false);
@@ -74,6 +199,9 @@ export function GalleryApp() {
     const params = new URLSearchParams();
     if (search.trim()) params.set("q", search.trim());
     if (mediaFilter !== "all") params.set("type", mediaFilter);
+    if (yearFilter) params.set("year", yearFilter);
+    if (monthFilter) params.set("month", monthFilter);
+    if (sortBy !== "newest") params.set("sort", sortBy);
     if (tab === "folders" && activeFolderId) {
       params.set("folderId", activeFolderId);
     }
@@ -96,6 +224,7 @@ export function GalleryApp() {
       setPhotos(pData.photos || []);
       setFolders(pData.folders || []);
       setStats(pData.stats || null);
+      setYears(pData.years || []);
       setOnThisDayPhotos(pData.onThisDayPhotos || []);
       if (pData.stats?.rootFolderId && !rootFolderInput) {
         setRootFolderInput(pData.stats.rootFolderId);
@@ -110,7 +239,17 @@ export function GalleryApp() {
       setShareLinks(sData.links || []);
     }
     setLoading(false);
-  }, [tab, search, activeFolderId, activeAlbumId, curatedFilter, mediaFilter]);
+  }, [
+    tab,
+    search,
+    activeFolderId,
+    activeAlbumId,
+    curatedFilter,
+    mediaFilter,
+    yearFilter,
+    monthFilter,
+    sortBy,
+  ]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -280,67 +419,18 @@ export function GalleryApp() {
     }
   };
 
-  const formatSize = (bytes: number) => {
-    if (!bytes) return "";
-    const mb = bytes / (1024 * 1024);
-    return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
-  };
-
-  const renderPhotoCard = (p: Photo, globalIdx: number) => {
-    const isSelected = selectedIds.has(p.id);
-    const isVideo = p.mimeType.startsWith("video/");
-    return (
-      <div
-        key={p.id}
-        onClick={() => {
-          if (selectMode) toggleSelect(p.id);
-          else setLightboxIndex(globalIdx);
-        }}
-        className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
-          isSelected
-            ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
-            : ""
-        }`}
-      >
-        <img
-          src={`/api/photos/${p.id}/thumb`}
-          alt={p.name}
-          loading="lazy"
-          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-        />
-
-        {isVideo && (
-          <div className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
-            <Play className="h-3 w-3 fill-amber-300" />
-            Video
-          </div>
-        )}
-
-        {/* Always-visible compact size & resolution info */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-1.5 pb-1 pt-4 text-[10px] text-zinc-200">
-          <span className="truncate font-medium">
-            {formatSize(p.sizeBytes)}
-            {p.width > 0 ? ` • ${p.width}×${p.height}` : ""}
-          </span>
-          {p.isFavorite && !selectMode && (
-            <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-500 text-rose-500" />
-          )}
-        </div>
-
-        {selectMode && (
-          <div
-            className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full border ${
-              isSelected
-                ? "border-amber-400 bg-amber-400 text-zinc-950"
-                : "border-white/70 bg-black/40 text-transparent"
-            }`}
-          >
-            <Check className="h-3.5 w-3.5 stroke-[3]" />
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderPhotoCard = (p: Photo, globalIdx: number) => (
+    <PhotoCard
+      key={p.id}
+      photo={p}
+      isSelected={selectedIds.has(p.id)}
+      selectMode={selectMode}
+      onClick={() => {
+        if (selectMode) toggleSelect(p.id);
+        else setLightboxIndex(globalIdx);
+      }}
+    />
+  );
 
   const renderPhotoGrid = (items: Photo[]) => (
     <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
@@ -439,31 +529,82 @@ export function GalleryApp() {
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
         {tab !== "settings" && (
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            {(
-              [
-                ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
-                [
-                  "image",
-                  `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
-                  ImageIcon,
-                ],
-                ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
-              ] as const
-            ).map(([val, label, Icon]) => (
-              <button
-                key={val}
-                onClick={() => setMediaFilter(val)}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                  mediaFilter === val
-                    ? "bg-amber-500 text-zinc-950"
-                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
+          <div className="mb-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
+                    [
+                      "image",
+                      `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
+                      ImageIcon,
+                    ],
+                    ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
+                  ] as const
+                ).map(([val, label, Icon]) => (
+                  <button
+                    key={val}
+                    onClick={() => setMediaFilter(val)}
+                    className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                      mediaFilter === val
+                        ? "bg-amber-500 text-zinc-950"
+                        : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {years.length > 0 && (
+                  <select
+                    value={yearFilter}
+                    onChange={(e) => {
+                      setYearFilter(e.target.value);
+                      if (!e.target.value) setMonthFilter("");
+                    }}
+                    className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="">Všechny roky</option>
+                    {years.map((y) => (
+                      <option key={y} value={y}>
+                        Rok {y}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {yearFilter && (
+                  <select
+                    value={monthFilter}
+                    onChange={(e) => setMonthFilter(e.target.value)}
+                    className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="">Všechny měsíce</option>
+                    {MONTHS_CS.map(([m, label]) => (
+                      <option key={m} value={m}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as "newest" | "oldest" | "largest")
+                  }
+                  className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
+                >
+                  <option value="newest">Nejnovější</option>
+                  <option value="oldest">Nejstarší</option>
+                  <option value="largest">Největší soubor</option>
+                </select>
+              </div>
+            </div>
           </div>
         )}
 

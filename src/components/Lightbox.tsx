@@ -43,6 +43,7 @@ export function Lightbox({
   const [showInfo, setShowInfo] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [slideshow, setSlideshow] = useState(false);
+  const [livePlaying, setLivePlaying] = useState(false);
   const [comments, setComments] = useState<PhotoComment[]>([]);
   const [commentText, setCommentText] = useState("");
   const [commentAuthor, setCommentAuthor] = useState("Petr");
@@ -55,11 +56,13 @@ export function Lightbox({
 
   const goPrev = () => {
     setZoomed(false);
+    setLivePlaying(false);
     setIndex((i) => (i > 0 ? i - 1 : photos.length - 1));
   };
 
   const goNext = () => {
     setZoomed(false);
+    setLivePlaying(false);
     setIndex((i) => (i < photos.length - 1 ? i + 1 : 0));
   };
 
@@ -173,6 +176,21 @@ export function Lightbox({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2">
+              {photo.liveVideoId && (
+                <button
+                  onClick={() => setLivePlaying((v) => !v)}
+                  className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
+                    livePlaying
+                      ? "bg-amber-500 text-zinc-950"
+                      : "bg-white/10 text-amber-300 hover:bg-white/20"
+                  }`}
+                  title="Přehrát Live Photo"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>LIVE</span>
+                </button>
+              )}
+
               <button
                 onClick={() => setSlideshow((s) => !s)}
                 className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
@@ -255,6 +273,19 @@ export function Lightbox({
             playsInline
             className="max-h-full max-w-full object-contain"
             onClick={(e) => e.stopPropagation()}
+          />
+        ) : livePlaying && photo.liveVideoId ? (
+          <video
+            key={`${photo.id}-live`}
+            src={`/api/photos/${photo.liveVideoId}/file`}
+            autoPlay
+            loop
+            playsInline
+            className="max-h-full max-w-full object-contain"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLivePlaying(false);
+            }}
           />
         ) : (
           <img

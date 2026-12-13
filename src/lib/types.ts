@@ -19,6 +19,7 @@ export interface Photo {
   aiCaption: string | null;
   aiObjects: string[];
   isDemo: boolean;
+  liveVideoId?: string | null;
 }
 
 export interface FolderSummary {

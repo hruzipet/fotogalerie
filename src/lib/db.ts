@@ -181,6 +181,9 @@ export interface PhotoQueryOptions {
   onThisDay?: boolean;
   hasGps?: boolean;
   mediaType?: "all" | "image" | "video";
+  year?: string;
+  month?: string;
+  sort?: "newest" | "oldest" | "largest";
   search?: string;
   limit?: number;
   offset?: number;
@@ -205,6 +208,14 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
     conditions.push("p.mime_type LIKE 'image/%'");
   } else if (opts.mediaType === "video") {
     conditions.push("p.mime_type LIKE 'video/%'");
+  }
+  if (opts.year) {
+    conditions.push("substr(p.taken_at, 1, 4) = ?");
+    params.push(opts.year);
+  }
+  if (opts.month) {
+    conditions.push("substr(p.taken_at, 6, 2) = ?");
+    params.push(opts.month.padStart(2, "0"));
   }
   if (opts.onThisDay) {
     const now = new Date();
@@ -233,18 +244,62 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
   const limit = opts.limit ?? 200;
   const offset = opts.offset ?? 0;
 
+  const orderBy =
+    opts.sort === "oldest"
+      ? "p.taken_at ASC, p.name ASC"
+      : opts.sort === "largest"
+        ? "p.size_bytes DESC, p.taken_at DESC"
+        : "p.taken_at DESC, p.name ASC";
+
   const sql = `
     SELECT p.*
     FROM photos p
     ${joinClause}
     ${whereClause}
-    ORDER BY p.taken_at DESC, p.name ASC
+    ORDER BY ${orderBy}
     LIMIT ? OFFSET ?
   `;
   params.push(limit, offset);
 
   const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
-  return rows.map(rowToPhoto);
+  const photos = rows.map(rowToPhoto);
+
+  // Pair iPhone Live Photos (same folder_id + same filename stem: .jpg/.heic + .mov)
+  const stemKey = (p: Photo) =>
+    `${p.folderId}::${p.name.replace(/\.[^.]+$/, "").toLowerCase()}`;
+
+  const videoByStem = new Map<string, Photo>();
+  for (const p of photos) {
+    if (p.mimeType.startsWith("video/") && /\.mov$/i.test(p.name)) {
+      videoByStem.set(stemKey(p), p);
+    }
+  }
+
+  const pairedVideoIds = new Set<string>();
+  for (const p of photos) {
+    if (p.mimeType.startsWith("image/")) {
+      const match = videoByStem.get(stemKey(p));
+      if (match) {
+        p.liveVideoId = match.id;
+        pairedVideoIds.add(match.id);
+      }
+    }
+  }
+
+  if (opts.mediaType !== "video" && pairedVideoIds.size > 0) {
+    return photos.filter((p) => !pairedVideoIds.has(p.id));
+  }
+  return photos;
+}
+
+export function getAvailableYears(): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT DISTINCT substr(taken_at, 1, 4) AS y FROM photos WHERE taken_at IS NOT NULL ORDER BY y DESC"
+    )
+    .all() as { y: string }[];
+  return rows.map((r) => r.y).filter((y) => /^\d{4}$/.test(y));
 }
 
 export function getPhotoById(id: string): Photo | null {
