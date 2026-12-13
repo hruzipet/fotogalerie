@@ -100,10 +100,8 @@ export default function ShareAlbumPage() {
         {photos.length > 0 && (
           <button
             onClick={async () => {
-              const res = await fetch("/api/download-zip", {
+              const res = await fetch(`/api/share/${token}/download-zip`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ photoIds: photos.map((p) => p.id) }),
               });
               if (res.ok) {
                 const blob = await res.blob();
@@ -131,7 +129,7 @@ export default function ShareAlbumPage() {
             className="aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900"
           >
             <img
-              src={`/api/photos/${p.id}/thumb`}
+              src={`/api/share/${token}/photo/${p.id}/thumb`}
               alt={p.name}
               loading="lazy"
               className="h-full w-full object-cover transition hover:scale-105"
@@ -145,6 +143,7 @@ export default function ShareAlbumPage() {
           photos={photos}
           initialIndex={lightboxIndex}
           readOnly
+          shareToken={token}
           onClose={() => setLightboxIndex(null)}
         />
       )}

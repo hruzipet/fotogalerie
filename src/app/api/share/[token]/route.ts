@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { queryPhotos, verifyShareLink } from "@/lib/db";
+import { queryPhotos, signShareCookie, verifyShareLink } from "@/lib/db";
 
 export async function POST(
   req: NextRequest,
@@ -17,9 +17,21 @@ export async function POST(
   }
 
   const photos = queryPhotos({ albumId: result.link.albumId, limit: 500 });
-  return NextResponse.json({
-    valid: true,
-    link: result.link,
-    photos,
+  const res = NextResponse.json(
+    {
+      valid: true,
+      link: result.link,
+      photos,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+
+  res.cookies.set(`fg_share_${token}`, signShareCookie(token), {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
   });
+
+  return res;
 }

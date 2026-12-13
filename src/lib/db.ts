@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -584,6 +585,67 @@ export function verifyShareLink(
 
   db.prepare("UPDATE share_links SET views = views + 1 WHERE token = ?").run(token);
   return { valid: true, link };
+}
+
+export function getValidShareLink(token: string): ShareLink | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT s.*, a.name AS album_name FROM share_links s LEFT JOIN albums a ON a.id = s.album_id WHERE s.token = ?`
+    )
+    .get(token) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  if (row.expires_at && new Date(String(row.expires_at)) < new Date()) {
+    return null;
+  }
+  return {
+    token: String(row.token),
+    albumId: String(row.album_id),
+    albumName: row.album_name ? String(row.album_name) : undefined,
+    title: String(row.title),
+    hasPin: Boolean(row.pin_hash),
+    expiresAt: row.expires_at ? String(row.expires_at) : null,
+    createdAt: String(row.created_at),
+    views: Number(row.views ?? 0),
+  };
+}
+
+export function isPhotoInAlbum(albumId: string, photoId: string): boolean {
+  const db = getDb();
+  const row = db
+    .prepare(
+      "SELECT 1 FROM album_photos WHERE album_id = ? AND photo_id = ? LIMIT 1"
+    )
+    .get(albumId, photoId);
+  return Boolean(row);
+}
+
+function getShareSecret(): string {
+  return (
+    process.env.SHARE_COOKIE_SECRET ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    "fotogalerie-share-secret"
+  );
+}
+
+export function signShareCookie(token: string): string {
+  return crypto
+    .createHmac("sha256", getShareSecret())
+    .update(`share:${token}`)
+    .digest("hex");
+}
+
+export function verifyShareCookie(
+  token: string,
+  cookieValue: string | undefined
+): boolean {
+  if (!cookieValue) return false;
+  const expected = signShareCookie(token);
+  if (cookieValue.length !== expected.length) return false;
+  return crypto.timingSafeEqual(
+    Buffer.from(cookieValue),
+    Buffer.from(expected)
+  );
 }
 
 function simpleHash(input: string): string {

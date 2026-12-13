@@ -25,6 +25,7 @@ interface LightboxProps {
   photos: Photo[];
   initialIndex: number;
   readOnly?: boolean;
+  shareToken?: string;
   onClose: () => void;
   onToggleFavorite?: (photoId: string) => void;
   onUpdateTags?: (photoId: string, tags: string[]) => void;
@@ -34,6 +35,7 @@ export function Lightbox({
   photos,
   initialIndex,
   readOnly = false,
+  shareToken,
   onClose,
   onToggleFavorite,
   onUpdateTags,
@@ -97,8 +99,15 @@ export function Lightbox({
   if (!photo) return null;
 
   const isVideo = photo.mimeType.startsWith("video/");
-  const fileUrl = `/api/photos/${photo.id}/file`;
-  const downloadUrl = `/api/photos/${photo.id}/file?download=1`;
+  const fileUrl = shareToken
+    ? `/api/share/${shareToken}/photo/${photo.id}/file`
+    : `/api/photos/${photo.id}/file`;
+  const downloadUrl = `${fileUrl}?download=1`;
+  const liveVideoUrl = photo.liveVideoId
+    ? shareToken
+      ? `/api/share/${shareToken}/photo/${photo.liveVideoId}/file`
+      : `/api/photos/${photo.liveVideoId}/file`
+    : null;
 
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault();
@@ -274,10 +283,10 @@ export function Lightbox({
             className="max-h-full max-w-full object-contain"
             onClick={(e) => e.stopPropagation()}
           />
-        ) : livePlaying && photo.liveVideoId ? (
+        ) : livePlaying && liveVideoUrl ? (
           <video
             key={`${photo.id}-live`}
-            src={`/api/photos/${photo.liveVideoId}/file`}
+            src={liveVideoUrl}
             autoPlay
             loop
             playsInline
