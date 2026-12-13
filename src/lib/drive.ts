@@ -279,7 +279,27 @@ function getFullFileCacheDir(): string {
   return dir;
 }
 
+const inFlightThumbs = new Map<
+  string,
+  Promise<{ buffer: Buffer; contentType: string } | null>
+>();
+
 export async function getDriveThumbnail(
+  driveFileId: string,
+  size = 480
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const key = `${driveFileId}:${size}`;
+  const existing = inFlightThumbs.get(key);
+  if (existing) return existing;
+
+  const promise = fetchDriveThumbnailInternal(driveFileId, size).finally(() => {
+    inFlightThumbs.delete(key);
+  });
+  inFlightThumbs.set(key, promise);
+  return promise;
+}
+
+async function fetchDriveThumbnailInternal(
   driveFileId: string,
   size = 480
 ): Promise<{ buffer: Buffer; contentType: string } | null> {

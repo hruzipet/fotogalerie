@@ -83,7 +83,12 @@ export async function GET(req: NextRequest) {
   }
 
   const onThisDayPhotos = getOnThisDayPhotos(2, 30);
-  const folders = getFolders();
+  const folders = getFolders({
+    year,
+    month: sp.get("month") || undefined,
+    mediaType,
+    search: placeOnly ? undefined : search,
+  });
   const stats = getGalleryStats();
   const years = getAvailableYears();
   const monthSummaries = year ? getMonthSummaries(year, mediaType) : [];

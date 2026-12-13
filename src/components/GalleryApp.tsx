@@ -899,15 +899,18 @@ export function GalleryApp() {
                           : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
                       }`}
                     >
-                      <div className="flex -space-x-2">
-                        {ms.coverPhotoIds.slice(0, 3).map((cid) => (
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+                        {ms.coverPhotoIds[0] && (
                           <img
-                            key={cid}
-                            src={`/api/photos/${cid}/thumb`}
-                            alt={label}
-                            className="h-10 w-10 rounded-lg border border-zinc-950 object-cover"
+                            src={`/api/photos/${ms.coverPhotoIds[0]}/thumb`}
+                            alt=""
+                            loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                            className="h-full w-full object-cover"
                           />
-                        ))}
+                        )}
                       </div>
                       <div>
                         <div
@@ -1228,10 +1231,20 @@ export function GalleryApp() {
                 clusters={gpsClusters}
                 selected={mapLocation}
                 focusLocation={matchedPlace}
-                onSelect={setMapLocation}
+                onSelect={(loc) => {
+                  setPhotos([]);
+                  setLoading(true);
+                  setMapLocation(loc);
+                }}
               />
             )}
-            {renderPhotoGrid(photos)}
+            {loading ? (
+              <div className="py-12 text-center text-sm text-zinc-500">
+                Načítám fotky…
+              </div>
+            ) : (
+              renderPhotoGrid(photos)
+            )}
           </div>
         )}
 
@@ -1378,7 +1391,10 @@ export function GalleryApp() {
           </div>
         )}
         {/* Pagination Bar */}
-        {tab !== "settings" && totalCount > 0 && (
+        {tab !== "settings" &&
+          !(tab === "folders" && !activeFolderId) &&
+          !(tab === "albums" && !activeAlbumId) &&
+          totalCount > 0 && (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-xs">
             <div className="text-zinc-400">
               Stránka <span className="font-semibold text-white">{page}</span> z{" "}

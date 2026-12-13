@@ -719,8 +719,38 @@ export function updatePhotoTags(photoId: string, tags: string[]): void {
   );
 }
 
-export function getFolders(): FolderSummary[] {
+export function getFolders(opts?: {
+  year?: string;
+  month?: string;
+  mediaType?: "all" | "image" | "video";
+  search?: string;
+}): FolderSummary[] {
   const db = getDb();
+  const conds: string[] = ["is_live_companion = 0"];
+  const params: (string | number)[] = [];
+
+  if (opts?.year) {
+    conds.push("(substr(taken_at, 1, 4) = ? OR folder_path LIKE ?)");
+    params.push(opts.year, `%/${opts.year}%`);
+  }
+  if (opts?.month && opts?.year) {
+    const mm = opts.month.padStart(2, "0");
+    conds.push("(substr(taken_at, 6, 2) = ? OR folder_path LIKE ?)");
+    params.push(mm, `%/${opts.year}/${mm}%`);
+  }
+  if (opts?.mediaType === "image") {
+    conds.push("mime_type LIKE 'image/%'");
+  } else if (opts?.mediaType === "video") {
+    conds.push("mime_type LIKE 'video/%'");
+  }
+  if (opts?.search && opts.search.trim()) {
+    const q = `%${opts.search.trim().toLowerCase()}%`;
+    conds.push("(lower(folder_path) LIKE ? OR lower(name) LIKE ?)");
+    params.push(q, q);
+  }
+
+  const where = `WHERE ${conds.join(" AND ")}`;
+
   const rows = db
     .prepare(`
       SELECT
@@ -730,23 +760,23 @@ export function getFolders(): FolderSummary[] {
         MAX(taken_at) AS latest_taken_at,
         (
           SELECT id FROM photos p2
-          WHERE p2.folder_id = photos.folder_id
+          WHERE p2.folder_id = photos.folder_id AND p2.is_live_companion = 0
           ORDER BY p2.is_favorite DESC, p2.taken_at DESC
           LIMIT 1
         ) AS cover_photo_id
       FROM photos
-      WHERE is_live_companion = 0
+      ${where}
       GROUP BY folder_id, folder_path
-      ORDER BY latest_taken_at DESC
+      ORDER BY folder_path DESC, latest_taken_at DESC
     `)
-    .all() as Record<string, unknown>[];
+    .all(...params) as Record<string, unknown>[];
 
   return rows.map((r) => {
     const folderPath = String(r.path);
-    const segments = folderPath.split("/").filter(Boolean);
+    const shortName = folderPath.replace(/^NAS_ZALOHA\//, "") || folderPath;
     return {
       id: String(r.id),
-      name: segments[segments.length - 1] || folderPath,
+      name: shortName,
       path: folderPath,
       photoCount: Number(r.photo_count),
       coverPhotoId: String(r.cover_photo_id),
