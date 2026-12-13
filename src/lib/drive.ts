@@ -280,10 +280,12 @@ function getFullFileCacheDir(): string {
 }
 
 export async function getDriveThumbnail(
-  driveFileId: string
+  driveFileId: string,
+  size = 480
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   const cacheDir = getThumbCacheDir();
-  const cachePath = path.join(cacheDir, `${driveFileId}.jpg`);
+  const cacheFile = size === 480 ? `${driveFileId}.jpg` : `${driveFileId}_s${size}.jpg`;
+  const cachePath = path.join(cacheDir, cacheFile);
 
   if (fs.existsSync(cachePath)) {
     return {
@@ -305,7 +307,7 @@ export async function getDriveThumbnail(
     const meta = (await metaRes.json()) as { thumbnailLink?: string };
     if (!meta.thumbnailLink) return null;
 
-    const thumbUrl = meta.thumbnailLink.replace(/=s\d+$/, "=s480");
+    const thumbUrl = meta.thumbnailLink.replace(/=s\d+$/, `=s${size}`);
     const imgRes = await fetch(thumbUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });

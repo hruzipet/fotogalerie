@@ -60,6 +60,24 @@ export async function servePhotoFile(
     });
   }
 
+  if (!isDownload) {
+    const isHeic =
+      /\.(heic|heif)$/i.test(photo.name) ||
+      photo.mimeType === "image/heic" ||
+      photo.mimeType === "image/heif";
+    if (isHeic) {
+      const preview = await getDriveThumbnail(photo.driveFileId, 2048);
+      if (preview) {
+        return new NextResponse(new Uint8Array(preview.buffer), {
+          headers: {
+            "Content-Type": preview.contentType,
+            "Cache-Control": "private, max-age=86400",
+          },
+        });
+      }
+    }
+  }
+
   const upstream = await fetchDriveFileStream(photo.driveFileId, rangeHeader);
   if (!upstream.ok && upstream.status !== 206) {
     return new NextResponse("Failed to fetch from Drive", {
