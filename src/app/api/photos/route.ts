@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     onThisDay: sp.get("onThisDay") === "1",
     hasGps: sp.get("hasGps") === "1",
     search: sp.get("q") || undefined,
-    limit: sp.get("limit") ? Number(sp.get("limit")) : 300,
+    limit: sp.get("limit") ? Number(sp.get("limit")) : 1000,
     offset: sp.get("offset") ? Number(sp.get("offset")) : 0,
   });
 

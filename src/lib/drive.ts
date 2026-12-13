@@ -17,6 +17,26 @@ const execFileAsync = promisify(execFile);
 let cachedAccessToken: { token: string; expiresAt: number } | null = null;
 let cliAvailableCache: boolean | null = null;
 
+export interface SyncProgress {
+  running: boolean;
+  syncedCount: number;
+  folderCount: number;
+  currentFolder: string;
+  lastError: string | null;
+}
+
+const syncProgress: SyncProgress = {
+  running: false,
+  syncedCount: 0,
+  folderCount: 0,
+  currentFolder: "",
+  lastError: null,
+};
+
+export function getSyncProgress(): SyncProgress {
+  return { ...syncProgress };
+}
+
 export async function isGdriveCliAvailable(): Promise<boolean> {
   if (cliAvailableCache !== null) return cliAvailableCache;
   try {
@@ -163,11 +183,24 @@ export async function syncDriveFolder(
     throw new Error("Google Drive není nakonfigurován.");
   }
 
+  if (syncProgress.running) {
+    return {
+      syncedCount: syncProgress.syncedCount,
+      folderCount: syncProgress.folderCount,
+    };
+  }
+
   const targetRoot = rootFolderId || getRootFolderId();
   const accessToken = useOAuth ? await getGoogleAccessToken() : "";
-  const maxFiles = options?.maxFiles ?? 500;
+  const maxFiles = options?.maxFiles && options.maxFiles > 0 ? options.maxFiles : 100_000;
 
   getDb().prepare("DELETE FROM photos WHERE is_demo = 1").run();
+
+  syncProgress.running = true;
+  syncProgress.syncedCount = 0;
+  syncProgress.folderCount = 0;
+  syncProgress.currentFolder = "NAS_ZALOHA";
+  syncProgress.lastError = null;
 
   let syncedCount = 0;
   let folderCount = 0;
@@ -175,6 +208,8 @@ export async function syncDriveFolder(
   async function walk(folderId: string, folderPath: string, depth: number) {
     if (depth > 8 || syncedCount >= maxFiles) return;
     folderCount++;
+    syncProgress.folderCount = folderCount;
+    syncProgress.currentFolder = folderPath;
 
     const children = useOAuth
       ? await listDriveFolderChildren(accessToken, folderId)
@@ -214,6 +249,7 @@ export async function syncDriveFolder(
         isDemo: false,
       });
       syncedCount++;
+      syncProgress.syncedCount = syncedCount;
     }
 
     for (const sub of folders) {
@@ -222,9 +258,17 @@ export async function syncDriveFolder(
     }
   }
 
-  await walk(targetRoot, "NAS_ZALOHA", 0);
-  setSetting("last_sync_at", new Date().toISOString());
-  return { syncedCount, folderCount };
+  try {
+    await walk(targetRoot, "NAS_ZALOHA", 0);
+    setSetting("last_sync_at", new Date().toISOString());
+    return { syncedCount, folderCount };
+  } catch (err) {
+    syncProgress.lastError =
+      err instanceof Error ? err.message : "Synchronizace selhala";
+    throw err;
+  } finally {
+    syncProgress.running = false;
+  }
 }
 
 function getFullFileCacheDir(): string {

@@ -229,7 +229,7 @@ export function GalleryApp() {
 
   const handleSyncDrive = async () => {
     setSyncing(true);
-    setSyncMessage(null);
+    setSyncMessage("Spouštím synchronizaci celé složky z Google Drive…");
     try {
       const res = await fetch("/api/sync", {
         method: "POST",
@@ -237,16 +237,40 @@ export function GalleryApp() {
         body: JSON.stringify({ rootFolderId: rootFolderInput }),
       });
       const data = await res.json();
-      if (res.ok) {
-        setSyncMessage(
-          `Synchronizováno ${data.syncedCount} položek z ${data.folderCount} složek.`
-        );
-        loadData();
-      } else {
+      if (!res.ok) {
         setSyncMessage(data.error || "Synchronizace selhala.");
+        setSyncing(false);
+        return;
       }
-    } finally {
+
+      const poll = async () => {
+        const pRes = await fetch("/api/sync");
+        if (!pRes.ok) {
+          setSyncing(false);
+          return;
+        }
+        const prog = await pRes.json();
+        if (prog.running) {
+          setSyncMessage(
+            `Synchronizuji… ${prog.syncedCount} fotek • ${prog.folderCount} složek (${prog.currentFolder})`
+          );
+          setTimeout(poll, 2000);
+        } else {
+          setSyncing(false);
+          if (prog.lastError) {
+            setSyncMessage(`Chyba: ${prog.lastError}`);
+          } else {
+            setSyncMessage(
+              `Hotovo! Synchronizováno ${prog.syncedCount} položek z ${prog.folderCount} složek.`
+            );
+          }
+          loadData();
+        }
+      };
+      setTimeout(poll, 1500);
+    } catch {
       setSyncing(false);
+      setSyncMessage("Synchronizace selhala.");
     }
   };
 

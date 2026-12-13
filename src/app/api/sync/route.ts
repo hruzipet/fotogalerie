@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isDriveConfigured, setSetting } from "@/lib/db";
-import { isGdriveCliAvailable, syncDriveFolder } from "@/lib/drive";
+import {
+  getSyncProgress,
+  isGdriveCliAvailable,
+  syncDriveFolder,
+} from "@/lib/drive";
+
+export async function GET() {
+  return NextResponse.json(getSyncProgress());
+}
 
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as {
@@ -23,18 +31,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  try {
-    const result = await syncDriveFolder(body.rootFolderId?.trim(), {
-      maxFiles: body.maxFiles ?? 250,
-    });
-    return NextResponse.json({ ok: true, ...result });
-  } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: err instanceof Error ? err.message : "Synchronizace selhala",
-      },
-      { status: 500 }
-    );
+  const current = getSyncProgress();
+  if (current.running) {
+    return NextResponse.json({ ok: true, started: false, ...current });
   }
+
+  // Run full sync in background so HTTP request never times out on large archives
+  void syncDriveFolder(body.rootFolderId?.trim(), {
+    maxFiles: body.maxFiles ?? 0,
+  }).catch((err) => {
+    console.error("Background Drive sync error:", err);
+  });
+
+  return NextResponse.json({
+    ok: true,
+    started: true,
+    ...getSyncProgress(),
+  });
 }
