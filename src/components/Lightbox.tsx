@@ -41,6 +41,8 @@ export function Lightbox({
   onUpdateTags,
 }: LightboxProps) {
   const [index, setIndex] = useState(initialIndex);
+  const [prevPhoto, setPrevPhoto] = useState<Photo | null>(null);
+  const [fading, setFading] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [showInfo, setShowInfo] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -56,17 +58,46 @@ export function Lightbox({
 
   const photo = photos[index];
 
-  const goPrev = () => {
+  const transitionTo = (nextIndex: number) => {
     setZoomed(false);
     setLivePlaying(false);
-    setIndex((i) => (i > 0 ? i - 1 : photos.length - 1));
+    if (photos[index] && !photos[index].mimeType.startsWith("video/")) {
+      setPrevPhoto(photos[index]);
+      setFading(true);
+    }
+    setIndex(nextIndex);
+  };
+
+  const goPrev = () => {
+    transitionTo(index > 0 ? index - 1 : photos.length - 1);
   };
 
   const goNext = () => {
-    setZoomed(false);
-    setLivePlaying(false);
-    setIndex((i) => (i < photos.length - 1 ? i + 1 : 0));
+    transitionTo(index < photos.length - 1 ? index + 1 : 0);
   };
+
+  useEffect(() => {
+    if (!fading) return;
+    const t = setTimeout(() => {
+      setFading(false);
+      setPrevPhoto(null);
+    }, 900);
+    return () => clearTimeout(t);
+  }, [fading, index]);
+
+  // Preload next photo so slideshow transitions are instant
+  useEffect(() => {
+    if (photos.length <= 1) return;
+    const nextIdx = index < photos.length - 1 ? index + 1 : 0;
+    const nextPhoto = photos[nextIdx];
+    if (nextPhoto && !nextPhoto.mimeType.startsWith("video/")) {
+      const preloadUrl = shareToken
+        ? `/api/share/${shareToken}/photo/${nextPhoto.id}/file`
+        : `/api/photos/${nextPhoto.id}/file`;
+      const img = new window.Image();
+      img.src = preloadUrl;
+    }
+  }, [index, photos, shareToken]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -81,10 +112,10 @@ export function Lightbox({
   useEffect(() => {
     if (!slideshow) return;
     const timer = setInterval(() => {
-      setIndex((i) => (i < photos.length - 1 ? i + 1 : 0));
-    }, 4000);
+      goNext();
+    }, 4500);
     return () => clearInterval(timer);
-  }, [slideshow, photos.length]);
+  });
 
   useEffect(() => {
     if (!photo || readOnly) return;
@@ -297,18 +328,32 @@ export function Lightbox({
             }}
           />
         ) : (
-          <img
-            key={photo.id}
-            src={fileUrl}
-            alt={photo.name}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              setZoomed((z) => !z);
-            }}
-            className={`max-h-full max-w-full object-contain transition-transform duration-200 ${
-              zoomed ? "scale-150 cursor-zoom-out" : "scale-100 cursor-zoom-in"
-            }`}
-          />
+          <div className="relative flex h-full w-full items-center justify-center">
+            {prevPhoto && fading && (
+              <img
+                key={`prev-${prevPhoto.id}`}
+                src={
+                  shareToken
+                    ? `/api/share/${shareToken}/photo/${prevPhoto.id}/file`
+                    : `/api/photos/${prevPhoto.id}/file`
+                }
+                alt={prevPhoto.name}
+                className="pointer-events-none absolute max-h-full max-w-full object-contain opacity-0 transition-opacity duration-1000 ease-in-out"
+              />
+            )}
+            <img
+              key={photo.id}
+              src={fileUrl}
+              alt={photo.name}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setZoomed((z) => !z);
+              }}
+              className={`max-h-full max-w-full object-contain transition-all duration-700 ease-in-out ${
+                zoomed ? "scale-150 cursor-zoom-out" : "scale-100 cursor-zoom-in"
+              }`}
+            />
+          </div>
         )}
 
         {/* Always-visible Bottom Info Strip */}

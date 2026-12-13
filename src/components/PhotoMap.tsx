@@ -77,7 +77,7 @@ export function PhotoMap({ clusters, selected, onSelect }: PhotoMapProps) {
   return (
     <div className="space-y-2">
       <div className="relative overflow-hidden rounded-xl sm:rounded-2xl border border-zinc-800 bg-zinc-900">
-        <div ref={containerRef} className="h-64 sm:h-80 w-full z-10" />
+        <div ref={containerRef} className="h-64 md:h-[520px] lg:h-[600px] w-full z-10" />
         {selected && (
           <button
             onClick={() => onSelect(null)}
