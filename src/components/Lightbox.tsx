@@ -271,6 +271,47 @@ export function Lightbox({
           />
         )}
 
+        {/* Always-visible Bottom Info Strip */}
+        {showControls && (
+          <div
+            className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-4 py-3 text-xs text-zinc-200 sm:px-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium text-white">
+                {photo.width} × {photo.height} px
+              </span>
+              <span>•</span>
+              <span className="font-medium text-amber-300">
+                {(photo.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+              </span>
+              {(photo.cameraMake || photo.cameraModel) && (
+                <>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Camera className="h-3.5 w-3.5 text-amber-400" />
+                    {[photo.cameraMake, photo.cameraModel].filter(Boolean).join(" ")}
+                  </span>
+                </>
+              )}
+              <span className="hidden sm:inline text-zinc-400">
+                • {photo.folderPath}
+              </span>
+            </div>
+            {photo.lat !== null && photo.lng !== null && (
+              <a
+                href={`https://maps.google.com/?q=${photo.lat},${photo.lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-white/20"
+              >
+                <MapPin className="h-3 w-3" />
+                {photo.lat.toFixed(4)}, {photo.lng.toFixed(4)}
+              </a>
+            )}
+          </div>
+        )}
+
         {/* Prev / Next Arrows */}
         {showControls && photos.length > 1 && (
           <>

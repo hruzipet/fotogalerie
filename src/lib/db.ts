@@ -180,6 +180,7 @@ export interface PhotoQueryOptions {
   favoritesOnly?: boolean;
   onThisDay?: boolean;
   hasGps?: boolean;
+  mediaType?: "all" | "image" | "video";
   search?: string;
   limit?: number;
   offset?: number;
@@ -199,6 +200,11 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
   }
   if (opts.hasGps) {
     conditions.push("p.lat IS NOT NULL AND p.lng IS NOT NULL");
+  }
+  if (opts.mediaType === "image") {
+    conditions.push("p.mime_type LIKE 'image/%'");
+  } else if (opts.mediaType === "video") {
+    conditions.push("p.mime_type LIKE 'video/%'");
   }
   if (opts.onThisDay) {
     const now = new Date();

@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Cloud,
   Download,
+  Film,
   Folder,
   FolderPlus,
   Heart,
@@ -14,6 +15,7 @@ import {
   Link2,
   Lock,
   MapPin,
+  Play,
   RefreshCw,
   Search,
   Settings,
@@ -48,6 +50,9 @@ export function GalleryApp() {
   const [curatedFilter, setCuratedFilter] = useState<"favorites" | "gps">(
     "favorites"
   );
+  const [mediaFilter, setMediaFilter] = useState<"all" | "image" | "video">(
+    "all"
+  );
 
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -68,6 +73,7 @@ export function GalleryApp() {
     setLoading(true);
     const params = new URLSearchParams();
     if (search.trim()) params.set("q", search.trim());
+    if (mediaFilter !== "all") params.set("type", mediaFilter);
     if (tab === "folders" && activeFolderId) {
       params.set("folderId", activeFolderId);
     }
@@ -104,7 +110,7 @@ export function GalleryApp() {
       setShareLinks(sData.links || []);
     }
     setLoading(false);
-  }, [tab, search, activeFolderId, activeAlbumId, curatedFilter]);
+  }, [tab, search, activeFolderId, activeAlbumId, curatedFilter, mediaFilter]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -274,46 +280,71 @@ export function GalleryApp() {
     }
   };
 
-  const renderPhotoGrid = (items: Photo[]) => (
-    <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
-      {items.map((p, idx) => {
-        const isSelected = selectedIds.has(p.id);
-        return (
+  const formatSize = (bytes: number) => {
+    if (!bytes) return "";
+    const mb = bytes / (1024 * 1024);
+    return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+  };
+
+  const renderPhotoCard = (p: Photo, globalIdx: number) => {
+    const isSelected = selectedIds.has(p.id);
+    const isVideo = p.mimeType.startsWith("video/");
+    return (
+      <div
+        key={p.id}
+        onClick={() => {
+          if (selectMode) toggleSelect(p.id);
+          else setLightboxIndex(globalIdx);
+        }}
+        className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
+          isSelected
+            ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
+            : ""
+        }`}
+      >
+        <img
+          src={`/api/photos/${p.id}/thumb`}
+          alt={p.name}
+          loading="lazy"
+          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+        />
+
+        {isVideo && (
+          <div className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
+            <Play className="h-3 w-3 fill-amber-300" />
+            Video
+          </div>
+        )}
+
+        {/* Always-visible compact size & resolution info */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-1.5 pb-1 pt-4 text-[10px] text-zinc-200">
+          <span className="truncate font-medium">
+            {formatSize(p.sizeBytes)}
+            {p.width > 0 ? ` • ${p.width}×${p.height}` : ""}
+          </span>
+          {p.isFavorite && !selectMode && (
+            <Heart className="h-3.5 w-3.5 shrink-0 fill-rose-500 text-rose-500" />
+          )}
+        </div>
+
+        {selectMode && (
           <div
-            key={p.id}
-            onClick={() => {
-              if (selectMode) toggleSelect(p.id);
-              else setLightboxIndex(idx);
-            }}
-            className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
-              isSelected ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950" : ""
+            className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full border ${
+              isSelected
+                ? "border-amber-400 bg-amber-400 text-zinc-950"
+                : "border-white/70 bg-black/40 text-transparent"
             }`}
           >
-            <img
-              src={`/api/photos/${p.id}/thumb`}
-              alt={p.name}
-              loading="lazy"
-              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-            />
-            {p.isFavorite && !selectMode && (
-              <div className="absolute bottom-1.5 right-1.5 rounded-full bg-black/55 p-1 backdrop-blur-sm">
-                <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
-              </div>
-            )}
-            {selectMode && (
-              <div
-                className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full border ${
-                  isSelected
-                    ? "border-amber-400 bg-amber-400 text-zinc-950"
-                    : "border-white/70 bg-black/40 text-transparent"
-                }`}
-              >
-                <Check className="h-3.5 w-3.5 stroke-[3]" />
-              </div>
-            )}
+            <Check className="h-3.5 w-3.5 stroke-[3]" />
           </div>
-        );
-      })}
+        )}
+      </div>
+    );
+  };
+
+  const renderPhotoGrid = (items: Photo[]) => (
+    <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
+      {items.map((p, idx) => renderPhotoCard(p, idx))}
     </div>
   );
 
@@ -407,6 +438,35 @@ export function GalleryApp() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
+        {tab !== "settings" && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["all", `Vše (${stats?.totalPhotos ?? 0})`, ImageIcon],
+                [
+                  "image",
+                  `Fotky (${Math.max(0, (stats?.totalPhotos ?? 0) - (stats?.totalVideos ?? 0))})`,
+                  ImageIcon,
+                ],
+                ["video", `Videa (${stats?.totalVideos ?? 0})`, Film],
+              ] as const
+            ).map(([val, label, Icon]) => (
+              <button
+                key={val}
+                onClick={() => setMediaFilter(val)}
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                  mediaFilter === val
+                    ? "bg-amber-500 text-zinc-950"
+                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Timeline Tab */}
         {tab === "timeline" && (
           <div className="space-y-6">
@@ -464,44 +524,7 @@ export function GalleryApp() {
                   <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
                     {monthPhotos.map((p) => {
                       const globalIdx = photos.findIndex((x) => x.id === p.id);
-                      const isSelected = selectedIds.has(p.id);
-                      return (
-                        <div
-                          key={p.id}
-                          onClick={() => {
-                            if (selectMode) toggleSelect(p.id);
-                            else setLightboxIndex(globalIdx);
-                          }}
-                          className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-zinc-900 ${
-                            isSelected
-                              ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
-                              : ""
-                          }`}
-                        >
-                          <img
-                            src={`/api/photos/${p.id}/thumb`}
-                            alt={p.name}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                          />
-                          {p.isFavorite && !selectMode && (
-                            <div className="absolute bottom-1.5 right-1.5 rounded-full bg-black/55 p-1 backdrop-blur-sm">
-                              <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
-                            </div>
-                          )}
-                          {selectMode && (
-                            <div
-                              className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full border ${
-                                isSelected
-                                  ? "border-amber-400 bg-amber-400 text-zinc-950"
-                                  : "border-white/70 bg-black/40 text-transparent"
-                              }`}
-                            >
-                              <Check className="h-3.5 w-3.5 stroke-[3]" />
-                            </div>
-                          )}
-                        </div>
-                      );
+                      return renderPhotoCard(p, globalIdx);
                     })}
                   </div>
                 </section>
