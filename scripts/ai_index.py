@@ -19,6 +19,7 @@ from PIL import Image
 from sentence_transformers import SentenceTransformer
 
 API_BASE = os.environ.get("GALLERY_API_URL", "http://127.0.0.1:3001").rstrip("/")
+API_HOST = os.environ.get("GALLERY_API_HOST", "").strip()
 BATCH_SIZE = int(os.environ.get("AI_BATCH_SIZE", "48"))
 
 CONCEPTS_CS = [
@@ -104,6 +105,8 @@ def main():
     )
 
     session = requests.Session()
+    if API_HOST:
+        session.headers["Host"] = API_HOST
     total_done_session = 0
     t_start = time.time()
 
