@@ -258,6 +258,8 @@ export function GalleryApp() {
   const pageSize = rowsPerPage * colsPerRow;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
+  const abortRef = React.useRef<AbortController | null>(null);
+
   // Reset to page 1 when filters change
   useEffect(() => {
     setPage(1);
@@ -272,11 +274,14 @@ export function GalleryApp() {
     yearFilter,
     monthFilter,
     sortBy,
-    page,
     pageSize,
   ]);
 
   const loadData = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     const params = new URLSearchParams();
     params.set("limit", String(pageSize));
@@ -303,35 +308,45 @@ export function GalleryApp() {
       }
     }
 
-    const [pRes, aRes, sRes] = await Promise.all([
-      fetch(`/api/photos?${params.toString()}`),
-      fetch("/api/albums"),
-      fetch("/api/share"),
-    ]);
+    try {
+      const [pRes, aRes, sRes] = await Promise.all([
+        fetch(`/api/photos?${params.toString()}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        }),
+        fetch("/api/albums", { signal: controller.signal }),
+        fetch("/api/share", { signal: controller.signal }),
+      ]);
 
-    if (pRes.ok) {
-      const pData = await pRes.json();
-      setPhotos(pData.photos || []);
-      setTotalCount(Number(pData.totalCount ?? 0));
-      setFolders(pData.folders || []);
-      setStats(pData.stats || null);
-      setYears(pData.years || []);
-      setMonthSummaries(pData.monthSummaries || []);
-      setGpsClusters(pData.clusters || []);
-      setOnThisDayPhotos(pData.onThisDayPhotos || []);
-      if (pData.stats?.rootFolderId && !rootFolderInput) {
-        setRootFolderInput(pData.stats.rootFolderId);
+      if (controller.signal.aborted) return;
+
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        setPhotos(pData.photos || []);
+        setTotalCount(Number(pData.totalCount ?? 0));
+        setFolders(pData.folders || []);
+        setStats(pData.stats || null);
+        setYears(pData.years || []);
+        setMonthSummaries(pData.monthSummaries || []);
+        setGpsClusters(pData.clusters || []);
+        setOnThisDayPhotos(pData.onThisDayPhotos || []);
+        if (pData.stats?.rootFolderId && !rootFolderInput) {
+          setRootFolderInput(pData.stats.rootFolderId);
+        }
       }
+      if (aRes.ok) {
+        const aData = await aRes.json();
+        setAlbums(aData.albums || []);
+      }
+      if (sRes.ok) {
+        const sData = await sRes.json();
+        setShareLinks(sData.links || []);
+      }
+      setLoading(false);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setLoading(false);
     }
-    if (aRes.ok) {
-      const aData = await aRes.json();
-      setAlbums(aData.albums || []);
-    }
-    if (sRes.ok) {
-      const sData = await sRes.json();
-      setShareLinks(sData.links || []);
-    }
-    setLoading(false);
   }, [
     tab,
     search,

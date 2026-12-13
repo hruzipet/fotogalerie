@@ -31,6 +31,7 @@ CONCEPTS_CS = [
     ("sníh", "snow winter landscape"),
     ("les", "forest trees nature"),
     ("jezero", "lake pond water"),
+    ("jezírko", "garden pond koi pond water"),
     ("ryby", "fish koi pond"),
     ("zahrada", "garden flowers backyard"),
     ("vánoce", "christmas tree gifts lights"),
