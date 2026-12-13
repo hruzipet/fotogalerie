@@ -1272,6 +1272,24 @@ export function GalleryApp() {
             </div>
           </div>
         )}
+
+        {/* Build Footer */}
+        <footer className="mt-6 border-t border-zinc-900 pt-3 text-center text-[11px] text-zinc-500">
+          Build:{" "}
+          <span className="font-mono text-zinc-400">
+            {(process.env.NEXT_PUBLIC_GIT_SHA || "dev").slice(0, 7)}
+          </span>
+          {process.env.NEXT_PUBLIC_BUILD_TIME && (
+            <>
+              {" • "}
+              <span>
+                {new Date(process.env.NEXT_PUBLIC_BUILD_TIME).toLocaleString(
+                  "cs-CZ"
+                )}
+              </span>
+            </>
+          )}
+        </footer>
       </main>
 
       {/* Multi-select Floating Bar */}
