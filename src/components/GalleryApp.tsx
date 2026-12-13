@@ -375,11 +375,12 @@ export function GalleryApp() {
   ]);
 
   useEffect(() => {
+    const delay = search.trim() ? 150 : 0;
     const t = setTimeout(() => {
       loadData();
-    }, 150);
+    }, delay);
     return () => clearTimeout(t);
-  }, [loadData]);
+  }, [loadData, search]);
 
   useEffect(() => {
     if (tab !== "settings") return;
@@ -1010,14 +1011,24 @@ export function GalleryApp() {
                 >
                   ← Zpět na všechny složky
                 </button>
-                {renderPhotoGrid(photos)}
+                {loading ? (
+                  <div className="py-16 text-center text-sm text-zinc-500">
+                    Načítám složku…
+                  </div>
+                ) : (
+                  renderPhotoGrid(photos)
+                )}
               </>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {folders.map((f) => (
                   <button
                     key={f.id}
-                    onClick={() => setActiveFolderId(f.id)}
+                    onClick={() => {
+                      setPhotos([]);
+                      setLoading(true);
+                      setActiveFolderId(f.id);
+                    }}
                     className="group flex items-center gap-3.5 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3 text-left transition hover:border-zinc-700 hover:bg-zinc-900"
                   >
                     <img
@@ -1054,7 +1065,13 @@ export function GalleryApp() {
                 >
                   ← Zpět na alba
                 </button>
-                {renderPhotoGrid(photos)}
+                {loading ? (
+                  <div className="py-16 text-center text-sm text-zinc-500">
+                    Načítám album…
+                  </div>
+                ) : (
+                  renderPhotoGrid(photos)
+                )}
               </>
             ) : (
               <>
