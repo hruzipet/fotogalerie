@@ -8,10 +8,16 @@ import type { GpsCluster } from "@/lib/db";
 interface PhotoMapProps {
   clusters: GpsCluster[];
   selected: { lat: number; lng: number } | null;
+  focusLocation?: { lat: number; lng: number } | null;
   onSelect: (loc: { lat: number; lng: number } | null) => void;
 }
 
-export function PhotoMap({ clusters, selected, onSelect }: PhotoMapProps) {
+export function PhotoMap({
+  clusters,
+  selected,
+  focusLocation,
+  onSelect,
+}: PhotoMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
@@ -40,6 +46,12 @@ export function PhotoMap({ clusters, selected, onSelect }: PhotoMapProps) {
       layerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusLocation) return;
+    map.setView([focusLocation.lat, focusLocation.lng], 12, { animate: true });
+  }, [focusLocation]);
 
   useEffect(() => {
     const map = mapRef.current;

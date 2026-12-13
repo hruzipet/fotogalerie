@@ -180,6 +180,12 @@ export function GalleryApp() {
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
+  const [placeSearch, setPlaceSearch] = useState(false);
+  const [matchedPlace, setMatchedPlace] = useState<{
+    displayName: string;
+    lat: number;
+    lng: number;
+  } | null>(null);
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [activeAlbumId, setActiveAlbumId] = useState<string | null>(null);
   const [curatedFilter, setCuratedFilter] = useState<"favorites" | "gps">(
@@ -266,6 +272,7 @@ export function GalleryApp() {
   }, [
     tab,
     search,
+    placeSearch,
     activeFolderId,
     activeAlbumId,
     curatedFilter,
@@ -287,6 +294,7 @@ export function GalleryApp() {
     params.set("limit", String(pageSize));
     params.set("offset", String((page - 1) * pageSize));
     if (search.trim()) params.set("q", search.trim());
+    if (placeSearch) params.set("place", "1");
     if (mediaFilter !== "all") params.set("type", mediaFilter);
     if (yearFilter) params.set("year", yearFilter);
     if (monthFilter) params.set("month", monthFilter);
@@ -324,6 +332,7 @@ export function GalleryApp() {
         const pData = await pRes.json();
         setPhotos(pData.photos || []);
         setTotalCount(Number(pData.totalCount ?? 0));
+        setMatchedPlace(pData.matchedPlace || null);
         setFolders(pData.folders || []);
         setStats(pData.stats || null);
         setYears(pData.years || []);
@@ -350,6 +359,7 @@ export function GalleryApp() {
   }, [
     tab,
     search,
+    placeSearch,
     activeFolderId,
     activeAlbumId,
     curatedFilter,
@@ -596,22 +606,44 @@ export function GalleryApp() {
           </div>
 
           {/* Search */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Hledat fotky, místa, štítky…"
-              className="w-full rounded-full border border-zinc-800 bg-zinc-900 py-2 pl-9 pr-8 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+          <div className="relative flex flex-1 max-w-md items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  placeSearch
+                    ? "Hledat místo, obec, adresu (např. Kyjovice)…"
+                    : "Hledat fotky, místa (Kyjovice), štítky…"
+                }
+                className="w-full rounded-full border border-zinc-800 bg-zinc-900 py-2 pl-9 pr-8 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
+              />
+              {search && (
+                <button
+                  onClick={() => {
+                    setSearch("");
+                    setMatchedPlace(null);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setPlaceSearch((v) => !v)}
+              title="Hledat striktně podle GPS místa / adresy"
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-2 text-xs font-medium transition ${
+                placeSearch
+                  ? "bg-emerald-500 text-zinc-950"
+                  : "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Místo</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -773,7 +805,30 @@ export function GalleryApp() {
               </div>
             )}
 
-            {/* Row 3: Months with Cover Thumbnails when a Year is selected */}
+            {/* Row 3: Matched Place Banner */}
+            {matchedPlace && search.trim() && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+                <div className="flex items-center gap-1.5 truncate">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="truncate">
+                    Místo: <strong>{matchedPlace.displayName}</strong> (
+                    {totalCount} snímků v okolí)
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    setSearch("");
+                    setPlaceSearch(false);
+                    setMatchedPlace(null);
+                  }}
+                  className="shrink-0 text-emerald-300 hover:text-white"
+                >
+                  Zrušit
+                </button>
+              </div>
+            )}
+
+            {/* Row 4: Months with Cover Thumbnails when a Year is selected */}
             {yearFilter && monthSummaries.length > 0 && (
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                 {monthSummaries.map((ms) => {
@@ -1104,6 +1159,7 @@ export function GalleryApp() {
               <PhotoMap
                 clusters={gpsClusters}
                 selected={mapLocation}
+                focusLocation={matchedPlace}
                 onSelect={setMapLocation}
               />
             )}

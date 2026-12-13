@@ -105,6 +105,15 @@ export function getDb(): DatabaseSync {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS geocode_cache (
+      query TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      radius_deg REAL NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing databases
@@ -285,6 +294,7 @@ export interface PhotoQueryOptions {
   hasGps?: boolean;
   lat?: number;
   lng?: number;
+  radiusDeg?: number;
   mediaType?: "all" | "image" | "video";
   year?: string;
   month?: string;
@@ -313,8 +323,9 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
     conditions.push("p.lat IS NOT NULL AND p.lng IS NOT NULL");
   }
   if (opts.lat !== undefined && opts.lng !== undefined) {
+    const r = opts.radiusDeg ?? 0.02;
     conditions.push("p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?");
-    params.push(opts.lat - 0.02, opts.lat + 0.02, opts.lng - 0.02, opts.lng + 0.02);
+    params.push(opts.lat - r, opts.lat + r, opts.lng - r, opts.lng + r);
   }
   if (opts.mediaType === "image") {
     conditions.push("p.mime_type LIKE 'image/%'");
