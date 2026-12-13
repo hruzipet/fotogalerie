@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Calendar,
   Check,
@@ -31,7 +32,13 @@ import type {
   Photo,
   ShareLink,
 } from "@/lib/types";
+import type { GpsCluster } from "@/lib/db";
 import { Lightbox } from "./Lightbox";
+
+const PhotoMap = dynamic(
+  () => import("./PhotoMap").then((m) => m.PhotoMap),
+  { ssr: false }
+);
 
 type Tab = "timeline" | "folders" | "albums" | "curated" | "settings";
 
@@ -173,6 +180,11 @@ export function GalleryApp() {
   const [curatedFilter, setCuratedFilter] = useState<"favorites" | "gps">(
     "favorites"
   );
+  const [gpsClusters, setGpsClusters] = useState<GpsCluster[]>([]);
+  const [mapLocation, setMapLocation] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
   const [mediaFilter, setMediaFilter] = useState<"all" | "image" | "video">(
     "all"
   );
@@ -235,7 +247,13 @@ export function GalleryApp() {
     }
     if (tab === "curated") {
       if (curatedFilter === "favorites") params.set("favorites", "1");
-      if (curatedFilter === "gps") params.set("hasGps", "1");
+      if (curatedFilter === "gps") {
+        params.set("hasGps", "1");
+        if (mapLocation) {
+          params.set("lat", String(mapLocation.lat));
+          params.set("lng", String(mapLocation.lng));
+        }
+      }
     }
 
     const [pRes, aRes, sRes] = await Promise.all([
@@ -250,6 +268,7 @@ export function GalleryApp() {
       setFolders(pData.folders || []);
       setStats(pData.stats || null);
       setYears(pData.years || []);
+      setGpsClusters(pData.clusters || []);
       setOnThisDayPhotos(pData.onThisDayPhotos || []);
       if (pData.stats?.rootFolderId && !rootFolderInput) {
         setRootFolderInput(pData.stats.rootFolderId);
@@ -270,6 +289,7 @@ export function GalleryApp() {
     activeFolderId,
     activeAlbumId,
     curatedFilter,
+    mapLocation,
     mediaFilter,
     yearFilter,
     monthFilter,
@@ -901,7 +921,10 @@ export function GalleryApp() {
           <div className="space-y-4">
             <div className="flex gap-2">
               <button
-                onClick={() => setCuratedFilter("favorites")}
+                onClick={() => {
+                  setCuratedFilter("favorites");
+                  setMapLocation(null);
+                }}
                 className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium ${
                   curatedFilter === "favorites"
                     ? "bg-rose-500 text-white"
@@ -918,9 +941,16 @@ export function GalleryApp() {
                     : "bg-zinc-900 text-zinc-300 border border-zinc-800"
                 }`}
               >
-                <MapPin className="h-3.5 w-3.5" /> S polohou (GPS)
+                <MapPin className="h-3.5 w-3.5" /> Mapa vzpomínek (GPS)
               </button>
             </div>
+            {curatedFilter === "gps" && (
+              <PhotoMap
+                clusters={gpsClusters}
+                selected={mapLocation}
+                onSelect={setMapLocation}
+              />
+            )}
             {renderPhotoGrid(photos)}
           </div>
         )}

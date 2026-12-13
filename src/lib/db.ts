@@ -247,6 +247,8 @@ export interface PhotoQueryOptions {
   favoritesOnly?: boolean;
   onThisDay?: boolean;
   hasGps?: boolean;
+  lat?: number;
+  lng?: number;
   mediaType?: "all" | "image" | "video";
   year?: string;
   month?: string;
@@ -270,6 +272,10 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
   }
   if (opts.hasGps) {
     conditions.push("p.lat IS NOT NULL AND p.lng IS NOT NULL");
+  }
+  if (opts.lat !== undefined && opts.lng !== undefined) {
+    conditions.push("p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?");
+    params.push(opts.lat - 0.02, opts.lat + 0.02, opts.lng - 0.02, opts.lng + 0.02);
   }
   if (opts.mediaType === "image") {
     conditions.push("p.mime_type LIKE 'image/%'");
@@ -340,6 +346,38 @@ export function getAvailableYears(): string[] {
     )
     .all() as { y: string }[];
   return rows.map((r) => r.y).filter((y) => /^\d{4}$/.test(y));
+}
+
+export interface GpsCluster {
+  lat: number;
+  lng: number;
+  count: number;
+  coverPhotoId: string;
+}
+
+export function getGpsClusters(): GpsCluster[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`
+      SELECT
+        ROUND(lat, 2) AS clat,
+        ROUND(lng, 2) AS clng,
+        COUNT(*) AS cnt,
+        MIN(id) AS cover_id
+      FROM photos
+      WHERE is_live_companion = 0 AND lat IS NOT NULL AND lng IS NOT NULL
+      GROUP BY clat, clng
+      ORDER BY cnt DESC
+      LIMIT 400
+    `)
+    .all() as { clat: number; clng: number; cnt: number; cover_id: string }[];
+
+  return rows.map((r) => ({
+    lat: Number(r.clat),
+    lng: Number(r.clng),
+    count: Number(r.cnt),
+    coverPhotoId: String(r.cover_id),
+  }));
 }
 
 export function getPhotoById(id: string): Photo | null {

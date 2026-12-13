@@ -4,6 +4,7 @@ import {
   getAvailableYears,
   getFolders,
   getGalleryStats,
+  getGpsClusters,
   queryPhotos,
 } from "@/lib/db";
 
@@ -18,12 +19,18 @@ export async function GET(req: NextRequest) {
   const sort =
     sortParam === "oldest" || sortParam === "largest" ? sortParam : "newest";
 
+  const latParam = sp.get("lat");
+  const lngParam = sp.get("lng");
+  const hasGps = sp.get("hasGps") === "1";
+
   const photos = queryPhotos({
     folderId: sp.get("folderId") || undefined,
     albumId: sp.get("albumId") || undefined,
     favoritesOnly: sp.get("favorites") === "1",
     onThisDay: sp.get("onThisDay") === "1",
-    hasGps: sp.get("hasGps") === "1",
+    hasGps,
+    lat: latParam ? Number(latParam) : undefined,
+    lng: lngParam ? Number(lngParam) : undefined,
     mediaType,
     year: sp.get("year") || undefined,
     month: sp.get("month") || undefined,
@@ -37,12 +44,14 @@ export async function GET(req: NextRequest) {
   const folders = getFolders();
   const stats = getGalleryStats();
   const years = getAvailableYears();
+  const clusters = hasGps ? getGpsClusters() : [];
 
   return NextResponse.json({
     photos,
     folders,
     stats,
     years,
+    clusters,
     onThisDayPhotos,
   });
 }
