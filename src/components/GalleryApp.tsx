@@ -221,7 +221,15 @@ export function GalleryApp() {
       const savedRows = Number(localStorage.getItem("fg_rows_per_page"));
       if (savedRows > 0) setRowsPerPage(savedRows);
     } catch {}
-    const updateCols = () => setColsPerRow(window.innerWidth < 640 ? 3 : 6);
+    const updateCols = () => {
+      const w = window.innerWidth;
+      if (w < 640) setColsPerRow(3);
+      else if (w < 768) setColsPerRow(4);
+      else if (w < 1024) setColsPerRow(5);
+      else if (w < 1280) setColsPerRow(6);
+      else if (w < 1536) setColsPerRow(8);
+      else setColsPerRow(10);
+    };
     updateCols();
     window.addEventListener("resize", updateCols);
     return () => window.removeEventListener("resize", updateCols);
@@ -642,7 +650,7 @@ export function GalleryApp() {
   );
 
   const renderPhotoGrid = (items: Photo[]) => (
-    <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
+    <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2">
       {items.map((p, idx) => renderPhotoCard(p, idx, items))}
     </div>
   );
@@ -651,7 +659,7 @@ export function GalleryApp() {
     <div className="min-h-dvh pb-24 sm:pb-8">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-6">
+        <div className="flex w-full items-center justify-between gap-3 px-3 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 text-zinc-950 shadow-lg shadow-amber-500/20">
               <ImageIcon className="h-5 w-5" />
@@ -736,7 +744,7 @@ export function GalleryApp() {
         </div>
 
         {/* Desktop Navigation */}
-        <nav className="mx-auto hidden max-w-7xl gap-1 px-6 pb-2 sm:flex">
+        <nav className="hidden w-full gap-1 px-6 pb-2 sm:flex lg:px-8">
           {(
             [
               ["timeline", "Časová osa", Calendar],
@@ -767,7 +775,7 @@ export function GalleryApp() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-1.5 py-2.5 sm:px-6 sm:py-6">
+      <main className="w-full px-1.5 py-2.5 sm:px-6 sm:py-6 lg:px-8">
         {tab !== "settings" && (
           <div className="mb-3 sm:mb-4 space-y-2">
             {/* Row 1: Media type + Sort + Memories */}
@@ -1001,7 +1009,7 @@ export function GalleryApp() {
                   <h2 className="sticky top-[61px] sm:top-[105px] z-20 inline-block rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-zinc-200 backdrop-blur-md">
                     {monthLabel}
                   </h2>
-                  <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 sm:gap-2">
+                  <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2">
                     {monthPhotos.map((p) => {
                       const globalIdx = photos.findIndex((x) => x.id === p.id);
                       return renderPhotoCard(p, globalIdx, photos);

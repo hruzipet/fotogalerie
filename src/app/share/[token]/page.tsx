@@ -89,7 +89,7 @@ export default function ShareAlbumPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-3 py-6 sm:px-6 space-y-5">
+    <div className="w-full px-3 py-6 sm:px-6 lg:px-8 space-y-5">
       <header className="flex items-center justify-between border-b border-zinc-800 pb-4">
         <div>
           <h1 className="text-lg font-bold text-white">
@@ -121,7 +121,7 @@ export default function ShareAlbumPage() {
         )}
       </header>
 
-      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 sm:gap-2.5">
+      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2.5">
         {photos.map((p, idx) => (
           <div
             key={p.id}
