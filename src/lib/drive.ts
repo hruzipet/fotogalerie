@@ -231,6 +231,8 @@ export async function syncDriveChanges(
   if (syncProgress.running) return { added: 0, removed: 0 };
 
   const targetRoot = rootFolderId || getRootFolderId();
+  // A token from a different root says nothing about this tree: force a full sync
+  if (getSetting("drive_changes_root") !== targetRoot) return null;
   const accessToken = await getGoogleAccessToken();
   const db = getDb();
 
@@ -240,23 +242,20 @@ export async function syncDriveChanges(
   syncProgress.currentFolder = "Kontrola nových změn";
   syncProgress.lastError = null;
 
-  // folderId -> path under the root, or null when the folder is outside it
+  // Resolved live per run; folderId -> path under the root, or null when outside it
   const pathCache = new Map<string, string | null>();
   pathCache.set(targetRoot, "NAS_ZALOHA");
 
   async function resolveFolderPath(folderId: string): Promise<string | null> {
     if (pathCache.has(folderId)) return pathCache.get(folderId)!;
-    const known = db
-      .prepare("SELECT folder_path FROM photos WHERE folder_id = ? LIMIT 1")
-      .get(folderId) as { folder_path: string } | undefined;
-    if (known) {
-      pathCache.set(folderId, known.folder_path);
-      return known.folder_path;
-    }
     const folder = await driveGet<{ name: string; parents?: string[] }>(
       accessToken,
       `https://www.googleapis.com/drive/v3/files/${folderId}?fields=name,parents&supportsAllDrives=true`
-    ).catch(() => null);
+    ).catch((err: Error) => {
+      // Only "gone/no access" means outside the tree; anything else must not delete photos
+      if (/\((403|404)\)/.test(err.message)) return null;
+      throw err;
+    });
     const parent = folder?.parents?.[0];
     const parentPath = parent ? await resolveFolderPath(parent) : null;
     const resolved = folder && parentPath ? `${parentPath}/${folder.name}` : null;
@@ -302,7 +301,12 @@ export async function syncDriveChanges(
         }
         const parent = file.parents?.[0];
         const folderPath = parent ? await resolveFolderPath(parent) : null;
-        if (!parent || !folderPath) continue;
+        if (!parent || !folderPath) {
+          // Moved out of the synced tree: drop it rather than keep a stale copy
+          const res = db.prepare("DELETE FROM photos WHERE drive_file_id = ?").run(ch.fileId);
+          removed += Number(res.changes);
+          continue;
+        }
         upsertPhoto(driveItemToPhoto(file, parent, folderPath));
         added++;
         syncProgress.syncedCount = added;
@@ -406,6 +410,7 @@ export async function syncDriveFolder(
     // A capped crawl is incomplete, so it must not become the incremental baseline
     if (changesToken && syncedCount < maxFiles) {
       setSetting("drive_changes_token", changesToken);
+      setSetting("drive_changes_root", targetRoot);
     }
     return { syncedCount, folderCount };
   } catch (err) {
