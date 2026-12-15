@@ -3,6 +3,7 @@ import { isDriveConfigured, setSetting } from "@/lib/db";
 import {
   getSyncProgress,
   isGdriveCliAvailable,
+  syncDriveChanges,
   syncDriveFolder,
 } from "@/lib/drive";
 
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as {
     rootFolderId?: string;
     maxFiles?: number;
+    mode?: "incremental" | "full";
   };
 
   if (body.rootFolderId && body.rootFolderId.trim()) {
@@ -38,10 +40,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, started: false, ...current });
   }
 
-  // Run full sync in background so HTTP request never times out on large archives
-  void syncDriveFolder(body.rootFolderId?.trim(), {
-    maxFiles: body.maxFiles ?? 0,
-  }).catch((err) => {
+  // Background run so the HTTP request never times out on large archives;
+  // incremental falls back to a full crawl when no baseline token exists yet
+  const rootId = body.rootFolderId?.trim();
+  void (async () => {
+    if (body.mode === "incremental") {
+      const result = await syncDriveChanges(rootId);
+      if (result) return;
+    }
+    await syncDriveFolder(rootId, { maxFiles: body.maxFiles ?? 0 });
+  })().catch((err) => {
     console.error("Background Drive sync error:", err);
   });
 

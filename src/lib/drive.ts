@@ -6,6 +6,7 @@ import {
   getDataDir,
   getDb,
   getRootFolderId,
+  getSetting,
   getThumbCacheDir,
   isDriveConfigured,
   reconcileLivePhotos,
@@ -173,6 +174,155 @@ function parseExifDate(exifTime?: string, fallback?: string): string {
   return fallback || new Date().toISOString();
 }
 
+function driveItemToPhoto(item: DriveFileItem, folderId: string, folderPath: string) {
+  const meta = item.imageMediaMetadata || item.videoMediaMetadata;
+  const imgMeta = item.imageMediaMetadata;
+  const fallbackTime = item.createdTime || item.modifiedTime;
+  return {
+    id: `drv_${item.id}`,
+    driveFileId: item.id,
+    name: item.name,
+    mimeType: item.mimeType,
+    folderId,
+    folderPath,
+    sizeBytes: Number(item.size || 0),
+    width: Number(meta?.width || 1600),
+    height: Number(meta?.height || 1200),
+    takenAt: parseExifDate(imgMeta?.time, fallbackTime),
+    createdAt: fallbackTime || new Date().toISOString(),
+    cameraMake: imgMeta?.cameraMake || null,
+    cameraModel: imgMeta?.cameraModel || null,
+    lat: imgMeta?.location?.latitude ?? null,
+    lng: imgMeta?.location?.longitude ?? null,
+    isDemo: false,
+  };
+}
+
+async function driveGet<T>(accessToken: string, url: string): Promise<T> {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) throw new Error(`Drive API failed (${res.status}): ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+async function fetchStartPageToken(accessToken: string): Promise<string> {
+  const data = await driveGet<{ startPageToken: string }>(
+    accessToken,
+    "https://www.googleapis.com/drive/v3/changes/startPageToken?supportsAllDrives=true"
+  );
+  return data.startPageToken;
+}
+
+interface ChangeEntry {
+  fileId: string;
+  removed?: boolean;
+  file?: DriveFileItem & { trashed?: boolean; parents?: string[] };
+}
+
+export function hasIncrementalBaseline(): boolean {
+  return Boolean(getSetting("drive_changes_token"));
+}
+
+/** Applies only what changed in Drive since the last sync; returns null when a full sync is needed. */
+export async function syncDriveChanges(
+  rootFolderId?: string
+): Promise<{ added: number; removed: number } | null> {
+  const token = getSetting("drive_changes_token");
+  if (!isDriveConfigured() || !token) return null;
+  if (syncProgress.running) return { added: 0, removed: 0 };
+
+  const targetRoot = rootFolderId || getRootFolderId();
+  const accessToken = await getGoogleAccessToken();
+  const db = getDb();
+
+  syncProgress.running = true;
+  syncProgress.syncedCount = 0;
+  syncProgress.folderCount = 0;
+  syncProgress.currentFolder = "Kontrola nových změn";
+  syncProgress.lastError = null;
+
+  // folderId -> path under the root, or null when the folder is outside it
+  const pathCache = new Map<string, string | null>();
+  pathCache.set(targetRoot, "NAS_ZALOHA");
+
+  async function resolveFolderPath(folderId: string): Promise<string | null> {
+    if (pathCache.has(folderId)) return pathCache.get(folderId)!;
+    const known = db
+      .prepare("SELECT folder_path FROM photos WHERE folder_id = ? LIMIT 1")
+      .get(folderId) as { folder_path: string } | undefined;
+    if (known) {
+      pathCache.set(folderId, known.folder_path);
+      return known.folder_path;
+    }
+    const folder = await driveGet<{ name: string; parents?: string[] }>(
+      accessToken,
+      `https://www.googleapis.com/drive/v3/files/${folderId}?fields=name,parents&supportsAllDrives=true`
+    ).catch(() => null);
+    const parent = folder?.parents?.[0];
+    const parentPath = parent ? await resolveFolderPath(parent) : null;
+    const resolved = folder && parentPath ? `${parentPath}/${folder.name}` : null;
+    pathCache.set(folderId, resolved);
+    return resolved;
+  }
+
+  let added = 0;
+  let removed = 0;
+  try {
+    let pageToken: string | undefined = token;
+    let newToken: string | undefined;
+    const fields =
+      "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,size,createdTime,modifiedTime,trashed,parents,imageMediaMetadata,videoMediaMetadata))";
+
+    while (pageToken) {
+      const params: URLSearchParams = new URLSearchParams({
+        pageToken,
+        fields,
+        pageSize: "500",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+      });
+      const page: {
+        nextPageToken?: string;
+        newStartPageToken?: string;
+        changes?: ChangeEntry[];
+      } = await driveGet<{
+        nextPageToken?: string;
+        newStartPageToken?: string;
+        changes?: ChangeEntry[];
+      }>(accessToken, `https://www.googleapis.com/drive/v3/changes?${params}`);
+
+      for (const ch of page.changes ?? []) {
+        const file = ch.file;
+        if (ch.removed || file?.trashed) {
+          const res = db.prepare("DELETE FROM photos WHERE drive_file_id = ?").run(ch.fileId);
+          removed += Number(res.changes);
+          continue;
+        }
+        if (!file || !(file.mimeType.startsWith("image/") || file.mimeType.startsWith("video/"))) {
+          continue;
+        }
+        const parent = file.parents?.[0];
+        const folderPath = parent ? await resolveFolderPath(parent) : null;
+        if (!parent || !folderPath) continue;
+        upsertPhoto(driveItemToPhoto(file, parent, folderPath));
+        added++;
+        syncProgress.syncedCount = added;
+      }
+      pageToken = page.nextPageToken;
+      if (page.newStartPageToken) newToken = page.newStartPageToken;
+    }
+
+    reconcileLivePhotos();
+    if (newToken) setSetting("drive_changes_token", newToken);
+    setSetting("last_sync_at", new Date().toISOString());
+    return { added, removed };
+  } catch (err) {
+    syncProgress.lastError = err instanceof Error ? err.message : "Synchronizace selhala";
+    throw err;
+  } finally {
+    syncProgress.running = false;
+  }
+}
+
 export async function syncDriveFolder(
   rootFolderId?: string,
   options?: { maxFiles?: number }
@@ -206,6 +356,9 @@ export async function syncDriveFolder(
   let syncedCount = 0;
   let folderCount = 0;
 
+  // Taken before the walk so changes made during a long crawl are not missed
+  const changesToken = useOAuth ? await fetchStartPageToken(accessToken) : null;
+
   async function walk(folderId: string, folderPath: string, depth: number) {
     if (depth > 8 || syncedCount >= maxFiles) return;
     folderCount++;
@@ -225,32 +378,19 @@ export async function syncDriveFolder(
       (c) => c.mimeType.startsWith("image/") || c.mimeType.startsWith("video/")
     );
 
-    for (const item of media) {
-      if (syncedCount >= maxFiles) break;
-      const meta = item.imageMediaMetadata || item.videoMediaMetadata;
-      const imgMeta = item.imageMediaMetadata;
-      const fallbackTime = item.createdTime || item.modifiedTime;
-
-      upsertPhoto({
-        id: `drv_${item.id}`,
-        driveFileId: item.id,
-        name: item.name,
-        mimeType: item.mimeType,
-        folderId,
-        folderPath,
-        sizeBytes: Number(item.size || 0),
-        width: Number(meta?.width || 1600),
-        height: Number(meta?.height || 1200),
-        takenAt: parseExifDate(imgMeta?.time, fallbackTime),
-        createdAt: fallbackTime || new Date().toISOString(),
-        cameraMake: imgMeta?.cameraMake || null,
-        cameraModel: imgMeta?.cameraModel || null,
-        lat: imgMeta?.location?.latitude ?? null,
-        lng: imgMeta?.location?.longitude ?? null,
-        isDemo: false,
-      });
-      syncedCount++;
-      syncProgress.syncedCount = syncedCount;
+    const db = getDb();
+    db.exec("BEGIN");
+    try {
+      for (const item of media) {
+        if (syncedCount >= maxFiles) break;
+        upsertPhoto(driveItemToPhoto(item, folderId, folderPath));
+        syncedCount++;
+        syncProgress.syncedCount = syncedCount;
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
     }
 
     for (const sub of folders) {
@@ -263,6 +403,10 @@ export async function syncDriveFolder(
     await walk(targetRoot, "NAS_ZALOHA", 0);
     reconcileLivePhotos();
     setSetting("last_sync_at", new Date().toISOString());
+    // A capped crawl is incomplete, so it must not become the incremental baseline
+    if (changesToken && syncedCount < maxFiles) {
+      setSetting("drive_changes_token", changesToken);
+    }
     return { syncedCount, folderCount };
   } catch (err) {
     syncProgress.lastError =

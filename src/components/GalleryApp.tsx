@@ -589,14 +589,18 @@ export function GalleryApp() {
     }
   };
 
-  const handleSyncDrive = async () => {
+  const handleSyncDrive = async (mode: "incremental" | "full") => {
     setSyncing(true);
-    setSyncMessage("Spouštím synchronizaci celé složky z Google Drive…");
+    setSyncMessage(
+      mode === "incremental"
+        ? "Kontroluji nové a změněné fotky na Google Drive…"
+        : "Spouštím úplnou synchronizaci celé složky z Google Drive…"
+    );
     try {
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rootFolderId: rootFolderInput }),
+        body: JSON.stringify({ rootFolderId: rootFolderInput, mode }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1315,14 +1319,21 @@ export function GalleryApp() {
               </div>
 
               <button
-                onClick={handleSyncDrive}
+                onClick={() => handleSyncDrive("incremental")}
                 disabled={syncing}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`}
                 />
-                {syncing ? "Synchronizuji…" : "Synchronizovat fotky z Drive"}
+                {syncing ? "Synchronizuji…" : "Zkontrolovat nové fotky"}
+              </button>
+              <button
+                onClick={() => handleSyncDrive("full")}
+                disabled={syncing}
+                className="w-full rounded-xl border border-zinc-700 px-4 py-2 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Úplná synchronizace (projde celý Drive)
               </button>
 
               {syncMessage && (
