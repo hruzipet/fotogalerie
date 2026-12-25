@@ -75,6 +75,13 @@ the image and MOV with the same basename in the same folder. Browser access alon
 cannot automatically read the iOS photo library. For supported images under 32 MiB,
 open Details, prepare the original and use the system share sheet to save it.
 
+Grid previews stay still. Opening a Live Photo plays its muted motion once in
+the full-window viewer; tap LIVE to replay. The viewer fits the complete frame
+without cropping. Pairing requires a unique image and MOV with the same stem
+in one folder, MOV size up to 15 MiB, and dates within 72 hours. For archived
+JPEG/HEIC/HEIF images, uploads within 24 hours also qualify when the MOV has
+only a Drive creation date. Pairing never deletes original files.
+
 For automatic uploads from Synology Photos, sync the NAS photo folders to the
 configured Drive root or its subfolders. No dedicated iPhone folder is required.
 Drive deletions are reflected in the gallery; this is not a second copy of the originals.

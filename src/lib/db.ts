@@ -174,11 +174,10 @@ export function getDb(): DatabaseSync {
   const reconcileVer = db
     .prepare("SELECT value FROM settings WHERE key = 'live_reconcile_version'")
     .get() as { value: string } | undefined;
-  if (reconcileVer?.value !== "2") {
-    db.exec("UPDATE photos SET live_video_id = NULL, is_live_companion = 0;");
+  if (reconcileVer?.value !== "3") {
     reconcileLivePhotos(db);
     db.prepare(
-      "INSERT INTO settings (key, value) VALUES ('live_reconcile_version', '2') ON CONFLICT(key) DO UPDATE SET value = '2'"
+      "INSERT INTO settings (key, value) VALUES ('live_reconcile_version', '3') ON CONFLICT(key) DO UPDATE SET value = '3'"
     ).run();
   }
   return db;
@@ -188,7 +187,7 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
   const db = dbArg || getDb();
   const rows = db
     .prepare(
-      "SELECT id, folder_id, name, mime_type, size_bytes, taken_at, live_video_id, is_live_companion FROM photos"
+      "SELECT id, folder_id, name, mime_type, size_bytes, taken_at, created_at, live_video_id, is_live_companion FROM photos"
     )
     .all() as {
     id: string;
@@ -197,6 +196,7 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
     mime_type: string;
     size_bytes: number;
     taken_at: string;
+    created_at: string;
     live_video_id: string | null;
     is_live_companion: number;
   }[];
@@ -204,51 +204,43 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
   const folderStemKey = (folderId: string, name: string) =>
     `${folderId}::${name.replace(/\.[^.]+$/, "").toLowerCase()}`;
 
-  const movByFolderStem = new Map<
-    string,
-    { id: string; time: number; size: number }
-  >();
+  type MediaRow = (typeof rows)[number];
+  const movies = new Map<string, MediaRow | null>();
+  const images = new Map<string, MediaRow | null>();
 
   for (const r of rows) {
-    if (
-      r.mime_type.startsWith("video/") &&
-      /\.mov$/i.test(r.name) &&
-      Number(r.size_bytes) > 0 &&
-      Number(r.size_bytes) <= 15 * 1024 * 1024
-    ) {
-      movByFolderStem.set(folderStemKey(r.folder_id, r.name), {
-        id: r.id,
-        time: Date.parse(r.taken_at) || 0,
-        size: Number(r.size_bytes),
-      });
+    const key = folderStemKey(r.folder_id, r.name);
+    if (r.mime_type.startsWith("image/")) {
+      images.set(key, images.has(key) ? null : r);
+    } else if (r.mime_type.startsWith("video/") && /\.mov$/i.test(r.name)) {
+      movies.set(key, movies.has(key) ? null : r);
     }
   }
 
-  const updateImg = db.prepare(
-    "UPDATE photos SET live_video_id = ? WHERE id = ?"
-  );
-  const updateMov = db.prepare(
-    "UPDATE photos SET is_live_companion = 1 WHERE id = ?"
-  );
+  const pairs = new Map<string, string>();
+  const companions = new Set<string>();
+  for (const [key, movie] of movies) {
+    const image = images.get(key);
+    if (!image || !movie || movie.size_bytes <= 0 || movie.size_bytes > 15 * 1024 * 1024) continue;
+    const hours = Math.abs(Date.parse(movie.taken_at) - Date.parse(image.taken_at)) / 3600000;
+    // Drive often dates archived MOVs by upload, while the photo retains its EXIF capture date.
+    const importedTogether = movie.taken_at === movie.created_at &&
+      /\.(heic|heif|jpe?g)$/i.test(image.name) &&
+      Math.abs(Date.parse(movie.created_at) - Date.parse(image.created_at)) <= 86400000;
+    if (hours <= 72 || importedTogether) {
+      pairs.set(image.id, movie.id);
+      companions.add(movie.id);
+    }
+  }
 
-  const MAX_DIFF_MS = 72 * 3600_000;
-
+  const update = db.prepare("UPDATE photos SET live_video_id=?, is_live_companion=? WHERE id=?");
   db.exec("BEGIN");
   try {
     for (const r of rows) {
-      if (r.mime_type.startsWith("image/")) {
-        const match = movByFolderStem.get(folderStemKey(r.folder_id, r.name));
-        if (match) {
-          const imgTime = Date.parse(r.taken_at) || 0;
-          if (Math.abs(match.time - imgTime) <= MAX_DIFF_MS) {
-            if (r.live_video_id !== match.id) {
-              updateImg.run(match.id, r.id);
-            }
-            if (r.is_live_companion === 0) {
-              updateMov.run(match.id);
-            }
-          }
-        }
+      const videoId = pairs.get(r.id) ?? null;
+      const companion = Number(companions.has(r.id));
+      if (r.live_video_id !== videoId || r.is_live_companion !== companion) {
+        update.run(videoId, companion, r.id);
       }
     }
     db.exec("COMMIT");

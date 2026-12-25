@@ -101,7 +101,8 @@ test("Drive pairs Live Photos across separate syncs without duplicating the vide
     createdTime: "2026-12-25T14:00:00Z", size: "2500000", md5Checksum: "abc",
   };
   const mov = { ...image, id: "motion", name: "IMG_1234.MOV", mimeType: "video/quicktime" };
-  let changes = [{ file: image }, { file: { ...image, id: "other", parents: ["root"] } }];
+  const archived = { ...image, imageMediaMetadata: { time: "2022:08:15 12:00:00" } };
+  let changes = [{ file: archived }, { file: { ...image, id: "other", parents: ["root"] } }];
   t.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("oauth2")) return Response.json({ access_token: "test", expires_in: 3600 });
     if (url.includes("/changes?")) return Response.json({ changes, newStartPageToken: "next" });
@@ -117,6 +118,13 @@ test("Drive pairs Live Photos across separate syncs without duplicating the vide
   assert.equal(hasIncrementalBaseline(), true);
   assert.deepEqual(queryPhotos({ folderId: "month" }).map(p => p.id).sort(), ["drv_clip", "drv_heic"]);
   assert.equal(getPhotoById("drv_heic")?.liveVideoId, "drv_motion");
+  changes = [{ file: { ...mov, name: "unrelated.MOV" } }];
+  await syncDriveChanges();
+  assert.equal(getPhotoById("drv_heic")?.liveVideoId, null);
+  assert.equal(queryPhotos({ folderId: "month", mediaType: "video" }).length, 2);
+  changes = [{ file: mov }, { file: { ...archived, id: "duplicate", name: "IMG_1234.JPG" } }];
+  await syncDriveChanges();
+  assert.equal(queryPhotos({ folderId: "month", mediaType: "video" }).length, 2);
   setSetting("drive_changes_root", "wrong");
   assert.equal(hasIncrementalBaseline(), false);
 });

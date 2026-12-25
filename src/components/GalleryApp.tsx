@@ -79,18 +79,11 @@ function PhotoCard({
   selectMode: boolean;
   onClick: () => void;
 }) {
-  const [liveActive, setLiveActive] = useState(false);
   const isVideo = photo.mimeType.startsWith("video/");
 
   return (
     <div
       onClick={onClick}
-      onMouseEnter={() => {
-        if (photo.liveVideoId) setLiveActive(true);
-      }}
-      onMouseLeave={() => {
-        if (photo.liveVideoId) setLiveActive(false);
-      }}
       className={`group relative aspect-square cursor-pointer overflow-hidden ${compact ? "" : "rounded-sm sm:rounded-lg"} bg-zinc-900 ${
         isSelected
           ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
@@ -101,19 +94,8 @@ function PhotoCard({
         src={`/api/photos/${photo.id}/thumb`}
         alt={photo.name}
         loading="lazy"
-        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+        className="h-full w-full object-cover"
       />
-
-      {liveActive && photo.liveVideoId && (
-        <video
-          src={`/api/photos/${photo.liveVideoId}/file`}
-          autoPlay
-          muted
-          loop
-          playsInline
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      )}
 
       {isVideo && compact && (
         <CirclePlay aria-label="Video" className="absolute right-1.5 bottom-1.5 size-4 text-white drop-shadow-md" />
@@ -126,21 +108,9 @@ function PhotoCard({
       )}
 
       {!isVideo && photo.liveVideoId && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setLiveActive((v) => !v);
-          }}
-          className={`absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur-sm transition ${
-            liveActive
-              ? "bg-amber-500 text-zinc-950"
-              : "bg-black/70 text-amber-300"
-          }`}
-          title="Live Photo – najetím nebo klepnutím přehraješ"
-        >
+        <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">
           LIVE
-        </button>
+        </span>
       )}
 
       {compact ? (
@@ -1220,6 +1190,8 @@ export function GalleryApp() {
                         alt={p.name}
                         className="h-full w-full object-cover transition group-hover:scale-105"
                       />
+                      {p.liveVideoId && <span className="absolute top-1 right-1 rounded-full bg-black/60 px-2 text-[10px] font-semibold text-white">LIVE</span>}
+                      {p.mimeType.startsWith("video/") && <CirclePlay aria-label="Video" className="absolute bottom-1 right-1 size-4 text-white drop-shadow-md" />}
                       <span className="absolute bottom-1 left-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         {new Date(p.takenAt).getFullYear()}
                       </span>

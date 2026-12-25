@@ -51,7 +51,8 @@ export function Lightbox({
   const [showInfo, setShowInfo] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [slideshow, setSlideshow] = useState(false);
-  const [livePlaying, setLivePlaying] = useState(false);
+  const [livePlaying, setLivePlaying] = useState(Boolean(photos[initialIndex]?.liveVideoId));
+  const [mediaError, setMediaError] = useState("");
   const [comments, setComments] = useState<PhotoComment[]>([]);
   const [commentText, setCommentText] = useState("");
   const [commentAuthor, setCommentAuthor] = useState("Petr");
@@ -64,9 +65,17 @@ export function Lightbox({
 
   const photo = photos[index];
 
+  useEffect(() => {
+    const previous = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    return () => { document.documentElement.style.overflow = previous; };
+  }, []);
+
   const transitionTo = (nextIndex: number) => {
     setZoomed(false);
-    setLivePlaying(false);
+    setLivePlaying(Boolean(photos[nextIndex]?.liveVideoId));
+    setMediaError("");
+    setShowControls(true);
     if (photos[index] && !photos[index].mimeType.startsWith("video/")) {
       setPrevPhoto(photos[index]);
       setFading(true);
@@ -170,7 +179,7 @@ export function Lightbox({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-black/95 backdrop-blur-md">
+    <div role="dialog" aria-modal="true" aria-label={photo.name} className="fixed inset-0 z-50 flex h-dvh w-full bg-black">
       {/* Main Media Area */}
       <div
         className="relative flex flex-1 items-center justify-center overflow-hidden select-none"
@@ -232,7 +241,11 @@ export function Lightbox({
             <div className="flex items-center gap-1.5 sm:gap-2">
               {photo.liveVideoId && (
                 <button
-                  onClick={() => setLivePlaying((v) => !v)}
+                  onClick={() => {
+                    setMediaError("");
+                    setZoomed(false);
+                    setLivePlaying(v => !v);
+                  }}
                   className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
                     livePlaying
                       ? "bg-amber-500 text-zinc-950"
@@ -240,8 +253,7 @@ export function Lightbox({
                   }`}
                   title="Přehrát Live Photo"
                 >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span className="hidden sm:inline">LIVE</span>
+                  <span>LIVE</span>
                 </button>
               )}
 
@@ -325,21 +337,9 @@ export function Lightbox({
             controls
             autoPlay
             playsInline
-            className="max-h-full max-w-full object-contain"
+            className="h-full w-full object-contain"
+            onError={() => setMediaError("Video unavailable. Try downloading the original.")}
             onClick={(e) => e.stopPropagation()}
-          />
-        ) : livePlaying && liveVideoUrl ? (
-          <video
-            key={`${photo.id}-live`}
-            src={liveVideoUrl}
-            autoPlay
-            loop
-            playsInline
-            className="max-h-full max-w-full object-contain"
-            onClick={(e) => {
-              e.stopPropagation();
-              setLivePlaying(false);
-            }}
           />
         ) : (
           <div className="relative flex h-full w-full items-center justify-center">
@@ -363,15 +363,36 @@ export function Lightbox({
                 e.stopPropagation();
                 setZoomed((z) => !z);
               }}
-              className={`max-h-full max-w-full object-contain transition-all duration-700 ease-in-out ${
+              className={`h-full w-full object-contain transition-transform duration-300 ease-in-out ${
                 zoomed ? "scale-150 cursor-zoom-out" : "scale-100 cursor-zoom-in"
               }`}
             />
+            {livePlaying && liveVideoUrl && (
+              <video
+                key={`${photo.id}-live`}
+                src={liveVideoUrl}
+                autoPlay
+                muted
+                playsInline
+                className="absolute inset-0 h-full w-full object-contain"
+                onPlaying={e => e.currentTarget.classList.add("bg-black")}
+                onEnded={() => setLivePlaying(false)}
+                onError={() => {
+                  setLivePlaying(false);
+                  setMediaError("Live playback unavailable. Showing the still photo.");
+                }}
+                onClick={e => {
+                  e.stopPropagation();
+                  setLivePlaying(false);
+                }}
+              />
+            )}
           </div>
         )}
+        {mediaError && <p role="status" className="absolute bottom-24 rounded-xl bg-black/80 p-3 text-sm text-white">{mediaError}</p>}
 
         {/* Always-visible Bottom Info Strip */}
-        {showControls && (
+        {showControls && !isVideo && !livePlaying && (
           <div
             className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-4 py-3 text-xs text-zinc-200 sm:px-6"
             onClick={(e) => e.stopPropagation()}
@@ -441,7 +462,7 @@ export function Lightbox({
       {/* Info & Comments Drawer */}
       {showInfo && (
         <aside
-          className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-zinc-800 bg-zinc-900/95 p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] backdrop-blur-xl sm:static overflow-y-auto"
+          className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-zinc-800 bg-zinc-900/95 p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] backdrop-blur-xl overflow-y-auto"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="mb-4 flex items-center justify-between">
