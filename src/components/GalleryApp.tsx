@@ -37,6 +37,7 @@ import type {
 } from "@/lib/types";
 import type { GpsCluster, MonthSummary } from "@/lib/db";
 import { Lightbox } from "./Lightbox";
+import { GeminiSettings, type GeminiStatus } from "./GeminiSettings";
 
 const PhotoMap = dynamic(
   () => import("./PhotoMap").then((m) => m.PhotoMap),
@@ -272,12 +273,13 @@ export function GalleryApp() {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [aiStats, setAiStats] = useState<{
-    gemini: { enabled: boolean; pending: number; completed: number; failed: number; requests: number; limit: number };
+    gemini: GeminiStatus;
     totalIndexed: number;
     totalPending: number;
     totalImages: number;
   } | null>(null);
   const [zipLoading, setZipLoading] = useState(false);
+  const [aiStatusError, setAiStatusError] = useState(false);
 
   const searchTimeline = (query: string) => {
     setLightboxState(null);
@@ -465,8 +467,10 @@ export function GalleryApp() {
         const res = await fetch("/api/ai/pending?limit=1", {
           cache: "no-store",
         });
-        if (res.ok && active) {
-          const data = await res.json();
+        if (!res.ok) throw new Error("AI status unavailable");
+        const data = await res.json();
+        if (active) {
+          setAiStatusError(false);
           setAiStats({
             gemini: data.gemini,
             totalIndexed: Number(data.totalIndexed ?? 0),
@@ -474,7 +478,9 @@ export function GalleryApp() {
             totalImages: Number(data.totalImages ?? 0),
           });
         }
-      } catch {}
+      } catch {
+        if (active) setAiStatusError(true);
+      }
     };
     fetchAi();
     const timer = setInterval(fetchAi, 5000);
@@ -1601,13 +1607,9 @@ export function GalleryApp() {
                   </span>
                 )}
               </div>
-              {aiStats?.gemini && (
-                <div className="rounded-xl bg-zinc-950/60 p-3 text-sm leading-6">
-                  <strong>Gemini · {aiStats.gemini.enabled ? "Enabled" : "Disabled"}</strong>
-                  <p>New photos: {aiStats.gemini.pending} queued · {aiStats.gemini.completed} ready · {aiStats.gemini.failed} failed</p>
-                  <p>Pilot requests: {aiStats.gemini.requests} / {aiStats.gemini.limit}</p>
-                </div>
-              )}
+              {aiStatusError && <p role="alert">Unable to refresh AI status.</p>}
+              {aiStats?.gemini && <GeminiSettings status={aiStats.gemini}
+                onChange={gemini => setAiStats(prev => prev && { ...prev, gemini })} />}
 
               {aiStats && aiStats.totalImages > 0 && (
                 <div className="space-y-1.5 pt-1">

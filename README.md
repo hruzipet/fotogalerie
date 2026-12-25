@@ -39,14 +39,26 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   queues new images and known content changes, not videos or historical crawls.
   Existing files without a revision establish one on their first update. A size
   change can be detected even before that. Failed CLIP thumbnails retry after 24h.
-- Gemini is off by default. Set `GEMINI_API_KEY`, `GEMINI_MODEL` and
-  `GEMINI_ENABLED=true` in the gallery Secret only after approving the provider,
-  privacy terms and budget, then roll out a new pod. `GEMINI_EXCLUDE_FOLDERS`
+- Gemini is off by default. For web configuration, provision a Kubernetes
+  Secret named `gallery-gemini-settings` containing `GEMINI_SETTINGS_KEY`
+  (32 random bytes as 64 lowercase hex digits) and a separate high-entropy
+  `GEMINI_ADMIN_CODE` (at least 24 characters). Keep a secure backup outside
+  SQLite. Do not replace the encryption key when rotating the admin code.
+  Use HTTPS and **Settings → AI → Gemini**. Enter a Google AI Studio API key,
+  an image-capable model ID and the admin code. **Verify & save** calls Google's
+  model metadata endpoint only; it does not test vision support or send images.
+  It saves an encrypted configuration in SQLite and pauses the worker.
+  Re-enter the code and choose **Enable** to process queued and future photos.
+  Changes take effect without a restart, except for requests already in flight.
+  A blank key retains the existing one. **Remove key** disables processing
+  and clears the active key; revoke it with Google to invalidate all copies.
+  `GEMINI_API_KEY`, `GEMINI_MODEL` and `GEMINI_ENABLED` are used only until
+  the first web configuration is written. `GEMINI_EXCLUDE_FOLDERS`
   accepts comma-separated, case-sensitive folder path fragments. Excluded jobs
   stay queued. Only re-encoded JPEG previews up to 1024 px leave the server,
   without EXIF. A pilot allows 100 requests **in total**, including retries
   (three attempts per image). This is not a currency limit. Usage is persisted
-  in SQLite, not in the provider account. Disable the flag to pause.
+  in SQLite, not in the provider account. Use **Pause** to stop new requests.
 - Local search matches all words across fields, including year, tags and Czech
   descriptions, without diacritics. Saved searches are device-local. Only the
   explicit place mode sends text to Nominatim.

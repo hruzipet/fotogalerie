@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { randomBytes } from "node:crypto";
 import JSZip from "jszip";
 import sharp from "sharp";
 import {
@@ -16,6 +17,8 @@ import { NextRequest } from "next/server";
 import { GET as listPhotos } from "../src/app/api/photos/route";
 import { POST as openShare } from "../src/app/api/share/[token]/route";
 import { POST as downloadShare } from "../src/app/api/share/[token]/download-zip/route";
+import { POST as configure } from "../src/app/api/ai/settings/route";
+import { readGeminiConfig } from "../src/lib/gemini-settings";
 
 const dir = mkdtempSync(join(tmpdir(), "gallery-test-"));
 Object.assign(process.env, {
@@ -78,6 +81,47 @@ test("incremental import, private local search and revision-aware pilot", async 
   setSetting("gemini_requests", "100");
   await processNextPhoto();
   assert.equal(requests, 1);
+});
+
+test("Gemini settings verify model access, never return the key and require explicit enabling", async t => {
+  process.env.GEMINI_SETTINGS_KEY = randomBytes(32).toString("hex");
+  const admin = randomBytes(24).toString("hex");
+  process.env.GEMINI_ADMIN_CODE = admin;
+  const key = randomBytes(28).toString("hex");
+  const model = "gemini-test-vision";
+  setSetting("gemini_requests", "0");
+  const send = (action: string, fields = {}, code = admin) => configure(new NextRequest("https://example.invalid/api/ai/settings", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Gallery-Admin": code },
+    body: JSON.stringify({ action, model, ...fields }),
+  }));
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {
+    calls++;
+    assert.equal(opts.body, undefined);
+    assert.equal(new Headers(opts.headers).get("x-goog-api-key"), key);
+    if (url.endsWith("gemini-invalid")) return new Response(null, { status: 404 });
+    assert.equal(url, `https://generativelanguage.googleapis.com/v1beta/models/${model}`);
+    return Response.json({ supportedGenerationMethods: ["generateContent"] });
+  });
+  assert.equal((await send("save", { key }, "bad")).status, 403);
+  assert.equal((await send("save", { key, model: "gemini-../broken" })).status, 400);
+  assert.equal(calls, 0);
+  const saved = await send("save", { key, model: `models/${model}` });
+  assert.equal(saved.status, 200);
+  assert.ok(!(await saved.text()).includes(key));
+  assert.ok(!JSON.stringify(getDb().prepare("SELECT value FROM settings").all()).includes(key));
+  assert.deepEqual(readGeminiConfig(), { key, model, enabled: false });
+  await processNextPhoto();
+  assert.equal(calls, 1);
+  assert.equal((await send("save", { key: "", model: "gemini-invalid" })).status, 422);
+  assert.equal((await send("enable", { model: "gemini-other" })).status, 409);
+  assert.equal((await send("enable")).status, 200);
+  assert.equal(geminiStatus().enabled, true);
+  assert.equal((await send("pause")).status, 200);
+  assert.equal(geminiStatus().enabled, false);
+  assert.equal((await send("remove")).status, 200);
+  assert.equal(geminiStatus().hasKey, false);
+  assert.equal((await send("enable")).status, 409);
 });
 
 test("ZIP keeps all 101 files, including duplicate names", async () => {

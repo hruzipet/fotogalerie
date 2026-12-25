@@ -1,18 +1,13 @@
 import sharp from "sharp";
 import { getDb, getSetting, setSetting } from "./db";
 import { getDriveThumbnail } from "./drive";
+import { canConfigureGemini, modelPattern, readGeminiConfig } from "./gemini-settings";
 
 const pilotLimit = 100;
 const maxAttempts = 3;
 
-function config() {
-  const key = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL;
-  if (process.env.GEMINI_ENABLED !== "true" || !key || !model || !/^gemini-[\w.-]+$/.test(model)) return null;
-  return { key, model };
-}
-
 export function geminiStatus() {
+  const config = readGeminiConfig();
   const counts = getDb().prepare(`
     SELECT count(*) FILTER (WHERE state='pending') pending,
       count(*) FILTER (WHERE state='done') completed,
@@ -23,15 +18,18 @@ export function geminiStatus() {
     pending: Number(counts?.pending),
     completed: Number(counts?.completed),
     failed: Number(counts?.failed),
-    enabled: Boolean(config()),
+    enabled: config.enabled && Boolean(config.key) && modelPattern.test(config.model),
+    hasKey: Boolean(config.key),
+    model: config.model,
+    editable: canConfigureGemini(),
     requests: Number(getSetting("gemini_requests") ?? 0),
     limit: pilotLimit,
   };
 }
 
 export async function processNextPhoto() {
-  const options = config();
-  if (!options) return;
+  const options = readGeminiConfig();
+  if (!options.enabled || !options.key || !modelPattern.test(options.model)) return;
   const db = getDb();
   const excluded = (process.env.GEMINI_EXCLUDE_FOLDERS || "").split(",").map(s => s.trim()).filter(Boolean);
   const job = db.prepare(`
@@ -54,12 +52,17 @@ export async function processNextPhoto() {
     const image = await sharp(thumb.buffer, { limitInputPixels: 16000000 })
       .rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).jpeg().toBuffer();
     if (!db.prepare("SELECT 1 FROM gemini_jobs WHERE photo_id=? AND revision=?").get(id, revision)) return;
+    const current = readGeminiConfig();
     const used = geminiStatus().requests;
-    if (used >= pilotLimit) return;
+    if (!current.enabled || current.key !== options.key || current.model !== options.model || used >= pilotLimit) {
+      db.prepare("UPDATE gemini_jobs SET attempts=attempts-1, retry_at=0 WHERE photo_id=? AND revision=?").run(id, revision);
+      return;
+    }
     setSetting("gemini_requests", String(used + 1));
     stage = "provider";
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${options.model}:generateContent`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", "x-goog-api-key": options.key },
       signal: AbortSignal.timeout(45000),
       body: JSON.stringify({

@@ -31,6 +31,9 @@ spec:
             - secretRef:
                 name: fotogalerie-secret
                 optional: true
+            - secretRef:
+                name: gallery-gemini-settings
+                optional: true
           volumeMounts:
             - name: data
               mountPath: /data

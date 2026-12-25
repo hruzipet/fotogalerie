@@ -11,7 +11,7 @@ export async function register() {
     setTimeout(runBackup, 60000).unref();
     setInterval(runBackup, HOUR_MS).unref();
   }
-  if (process.env.GEMINI_ENABLED === "true") {
+  if (process.env.GEMINI_ENABLED === "true" || process.env.GEMINI_SETTINGS_KEY) {
     const { processNextPhoto } = await import("./lib/gemini");
     const tick = async () => {
       try {
