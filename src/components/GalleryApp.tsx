@@ -332,7 +332,7 @@ export function GalleryApp() {
     const params = new URLSearchParams();
     params.set("limit", String(pageSize));
     params.set("offset", String((page - 1) * pageSize));
-    if (metaLoadedRef.current) params.set("meta", "0");
+    if (metaLoadedRef.current && tab !== "settings") params.set("meta", "0");
     if (tab === "folders") params.set("folders", "1");
     if (search.trim()) params.set("q", search.trim());
     if (placeSearch) params.set("place", "1");
@@ -1387,6 +1387,23 @@ export function GalleryApp() {
         {/* Settings & Drive Sync */}
         {tab === "settings" && (
           <div className="grid gap-4 md:grid-cols-2">
+            {stats?.driveConfigured && stats.iphone && (
+              <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 text-sm md:col-span-2">
+                <h2 className="font-semibold">iPhone · PhotoSync → Google Drive</h2>
+                <p className="text-zinc-300">
+                  {stats.iphone.ready ? "Drive checks enabled · every 10 minutes" : "A full Drive sync is required first."}
+                </p>
+                <p className="rounded-xl bg-zinc-950/70 p-3">
+                  iPhone/ · {stats.iphone.images} photos (including {stats.iphone.live} Live Photos) · {stats.iphone.videos} videos
+                </p>
+                <ol className="list-decimal space-y-1 pl-5 text-zinc-300">
+                  <li><a className="text-amber-400 underline" href={`https://drive.google.com/drive/folders/${encodeURIComponent(stats.rootFolderId)}`} target="_blank" rel="noreferrer">Open the gallery folder</a> and create an iPhone subfolder.</li>
+                  <li>In PhotoSync, select Google Drive and that iPhone folder. Keep originals, metadata and both Live Photo files.</li>
+                  <li>Test one photo, then enable AutoTransfer for new items on Wi-Fi while charging. Keep the originals on your phone.</li>
+                </ol>
+                <p className="text-xs text-zinc-400">This counts indexed files, not the status of your phone. Reopen Settings to refresh.</p>
+              </section>
+            )}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
               <div className="flex items-center gap-2.5">
                 <Cloud className="h-5 w-5 text-amber-400" />

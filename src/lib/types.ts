@@ -71,5 +71,6 @@ export interface GalleryStats {
   driveConfigured: boolean;
   rootFolderId: string;
   lastSyncAt: string | null;
+  iphone?: { ready: boolean; images: number; videos: number; live: number };
   demoMode: boolean;
 }

@@ -27,7 +27,9 @@ export interface SyncProgress {
   lastError: string | null;
 }
 
-const syncProgress: SyncProgress = {
+// Instrumentation and HTTP handlers may load separate copies in the same Node process.
+const runtime: typeof globalThis & { galleryDriveProgress?: SyncProgress } = globalThis;
+const syncProgress = runtime.galleryDriveProgress ??= {
   running: false,
   syncedCount: 0,
   folderCount: 0,
@@ -241,7 +243,21 @@ interface ChangeEntry {
 }
 
 export function hasIncrementalBaseline(): boolean {
-  return Boolean(getSetting("drive_changes_token"));
+  return Boolean(getSetting("drive_changes_token")) && getSetting("drive_changes_root") === getRootFolderId();
+}
+
+export function getIPhoneImportStatus() {
+  const row = getDb().prepare(`
+    SELECT count(*) FILTER (WHERE mime_type LIKE 'image/%') AS images,
+           count(*) FILTER (WHERE mime_type LIKE 'video/%') AS videos,
+           count(*) FILTER (WHERE live_video_id IS NOT NULL) AS live
+    FROM photos WHERE is_demo=0 AND is_live_companion=0
+      AND (folder_path = 'NAS_ZALOHA/iPhone' COLLATE NOCASE OR folder_path LIKE 'NAS\\_ZALOHA/iPhone/%' ESCAPE '\\')
+  `).get();
+  return {
+    images: Number(row?.images), videos: Number(row?.videos), live: Number(row?.live),
+    ready: isDriveConfigured() && hasIncrementalBaseline(),
+  };
 }
 
 /** Applies only what changed in Drive since the last sync; returns null when a full sync is needed. */
@@ -255,7 +271,7 @@ export async function syncDriveChanges(
   const targetRoot = rootFolderId || getRootFolderId();
   // A token from a different root says nothing about this tree: force a full sync
   if (getSetting("drive_changes_root") !== targetRoot) return null;
-  const accessToken = await getGoogleAccessToken();
+  let accessToken: string;
   const db = getDb();
 
   syncProgress.running = true;
@@ -288,6 +304,7 @@ export async function syncDriveChanges(
   let added = 0;
   let removed = 0;
   try {
+    accessToken = await getGoogleAccessToken();
     let pageToken: string | undefined = token;
     let newToken: string | undefined;
     const fields =
@@ -344,7 +361,7 @@ export async function syncDriveChanges(
       if (page.newStartPageToken) newToken = page.newStartPageToken;
     }
 
-    reconcileLivePhotos();
+    if (added || removed) reconcileLivePhotos();
     if (newToken) setSetting("drive_changes_token", newToken);
     setSetting("last_sync_at", new Date().toISOString());
     return { added, removed };
@@ -375,7 +392,7 @@ export async function syncDriveFolder(
   }
 
   const targetRoot = rootFolderId || getRootFolderId();
-  const accessToken = useOAuth ? await getGoogleAccessToken() : "";
+  let accessToken: string;
   const maxFiles = options?.maxFiles && options.maxFiles > 0 ? options.maxFiles : Infinity;
 
   getDb().prepare("DELETE FROM photos WHERE is_demo = 1").run();
@@ -430,6 +447,7 @@ export async function syncDriveFolder(
   }
 
   try {
+    accessToken = useOAuth ? await getGoogleAccessToken() : "";
     // Taken before the walk so changes made during a long crawl are not missed.
     const changesToken = useOAuth ? await fetchStartPageToken(accessToken) : null;
     await walk(targetRoot, "NAS_ZALOHA", 0);

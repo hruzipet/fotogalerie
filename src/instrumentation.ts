@@ -25,11 +25,13 @@ export async function register() {
     setTimeout(tick, 30000).unref();
   }
 
-  setInterval(() => {
+  const checkDrive = () => {
     // Never starts a full crawl on its own: needs one manual full sync for the baseline
     if (!isDriveConfigured() || !hasIncrementalBaseline()) return;
     syncDriveChanges().catch((err) => {
-      console.error("Hourly Drive sync error:", err);
+      console.error("Automatic Drive sync error:", err);
     });
-  }, HOUR_MS).unref();
+  };
+  setTimeout(checkDrive, 30000).unref();
+  setInterval(checkDrive, 10 * 60 * 1000).unref();
 }

@@ -34,7 +34,8 @@ and all management routes behind an authenticated gateway (including `/api/share
 itself). The application assumes a trusted upstream. Use one replica with a
 persistent `DATA_DIR`. The release workflow publishes a commit-specific image tag.
 
-- Run a full Drive sync once to establish the baseline. Hourly incremental sync
+- Run a full Drive sync once to establish the baseline. Incremental sync runs
+  30 seconds after startup and every 10 minutes thereafter. It
   queues new images and known content changes, not videos or historical crawls.
   Existing files without a revision establish one on their first update. A size
   change can be detected even before that. Failed CLIP thumbnails retry after 24h.
@@ -62,7 +63,17 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
 
 Add the gallery to the Home Screen in Safari. To import, share selected items
 from Apple Photos to the Google Drive app and choose a folder under the configured
-root. Run incremental sync or wait for the hourly check. For Live Photos, preserve
+root. Run incremental sync or wait for the next check. For Live Photos, preserve
 the image and MOV with the same basename in the same folder. Browser access alone
 cannot automatically read the iOS photo library. For supported images under 32 MiB,
 open Details, prepare the original and use the system share sheet to save it.
+
+For automatic one-way uploads, open Settings in the gallery, follow the Drive
+folder link and create `iPhone` immediately inside that root. In PhotoSync on
+iOS, select that folder as the Google Drive destination, with optional device
+and year/month subfolders. Keep original names, EXIF, HEIC and MOV pairs. Test a
+new Live Photo and a video manually before enabling AutoTransfer for new items
+only. Disable deletion after transfer. AutoTransfer may require a paid license
+and is subject to iOS background limits. The gallery counts items under
+`iPhone/` and its subfolders, not pending items on the device. Drive deletions
+are reflected in the gallery; this is not a second copy of the originals.

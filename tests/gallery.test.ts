@@ -9,7 +9,7 @@ import {
   addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
   getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags,
 } from "../src/lib/db";
-import { syncDriveChanges } from "../src/lib/drive";
+import { getIPhoneImportStatus, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
 import { buildZipResponse } from "../src/lib/media";
 import { NextRequest } from "next/server";
@@ -90,6 +90,34 @@ test("ZIP keeps all 101 files, including duplicate names", async () => {
   const archive = await JSZip.loadAsync(await response.arrayBuffer(), { checkCRC32: true });
   assert.equal(Object.keys(archive.files).length, 101);
   assert.ok(archive.file("1 (2).svg"));
+});
+
+test("iPhone imports count paired Live Photos once across separate syncs and ignore other folders", async t => {
+  setSetting("drive_root_folder_id", "root");
+  setSetting("drive_changes_root", "root");
+  setSetting("drive_changes_token", "start");
+  const image = {
+    id: "heic", name: "IMG_1234.HEIC", mimeType: "image/heic", parents: ["month"],
+    createdTime: "2026-12-25T14:00:00Z", size: "2500000", md5Checksum: "abc",
+  };
+  const mov = { ...image, id: "motion", name: "IMG_1234.MOV", mimeType: "video/quicktime" };
+  let changes = [{ file: image }, { file: { ...image, id: "other", parents: ["root"] } }];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "test", expires_in: 3600 });
+    if (url.includes("/changes?")) return Response.json({ changes, newStartPageToken: "next" });
+    if (url.includes("/files/month?")) return Response.json({ name: "2026-12", parents: ["phone"] });
+    if (url.includes("/files/phone?")) return Response.json({ name: "iPhone", parents: ["root"] });
+    throw new Error("Unexpected URL");
+  });
+  await syncDriveChanges();
+  assert.equal(getIPhoneImportStatus().images, 1);
+  changes = [{ file: mov }, { file: { ...mov, id: "clip", name: "IMG_1235.MOV" } }];
+  await syncDriveChanges();
+  await syncDriveChanges();
+  assert.deepEqual(getIPhoneImportStatus(), { images: 1, videos: 1, live: 1, ready: true });
+  assert.equal(getPhotoById("drv_heic")?.liveVideoId, "drv_motion");
+  setSetting("drive_changes_root", "wrong");
+  assert.equal(getIPhoneImportStatus().ready, false);
 });
 
 test("preview links omit private fields and disallow ZIP", async () => {
