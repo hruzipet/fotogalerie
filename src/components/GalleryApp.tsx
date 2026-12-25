@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Calendar,
+  CirclePlay,
   Check,
   CheckSquare,
   Cloud,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  SlidersHorizontal,
   Share2,
   Sparkles,
   X,
@@ -65,11 +67,13 @@ function formatSize(bytes: number): string {
 
 function PhotoCard({
   photo,
+  compact,
   isSelected,
   selectMode,
   onClick,
 }: {
   photo: Photo;
+  compact: boolean;
   isSelected: boolean;
   selectMode: boolean;
   onClick: () => void;
@@ -86,7 +90,7 @@ function PhotoCard({
       onMouseLeave={() => {
         if (photo.liveVideoId) setLiveActive(false);
       }}
-      className={`group relative aspect-square cursor-pointer overflow-hidden rounded-sm sm:rounded-lg bg-zinc-900 ${
+      className={`group relative aspect-square cursor-pointer overflow-hidden ${compact ? "" : "rounded-sm sm:rounded-lg"} bg-zinc-900 ${
         isSelected
           ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-zinc-950"
           : ""
@@ -110,7 +114,10 @@ function PhotoCard({
         />
       )}
 
-      {isVideo && (
+      {isVideo && compact && (
+        <CirclePlay aria-label="Video" className="absolute right-1.5 bottom-1.5 size-4 text-white drop-shadow-md" />
+      )}
+      {isVideo && !compact && (
         <div className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
           <Play className="h-3 w-3 fill-amber-300" />
           Video
@@ -135,7 +142,9 @@ function PhotoCard({
         </button>
       )}
 
-      {/* Always-visible compact size & resolution info */}
+      {compact ? (
+        photo.isFavorite && !selectMode && <Heart className="absolute bottom-1.5 left-1.5 size-3.5 fill-white text-white drop-shadow-md" />
+      ) : (
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/25 to-transparent px-1 pb-0.5 pt-3 text-[9px] sm:px-1.5 sm:pb-1 sm:pt-4 sm:text-[10px] text-zinc-200">
         <span className="truncate font-medium">
           {formatSize(photo.sizeBytes)}
@@ -147,6 +156,7 @@ function PhotoCard({
           <Heart className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 fill-rose-500 text-rose-500" />
         )}
       </div>
+      )}
 
       {selectMode && (
         <div
@@ -165,6 +175,11 @@ function PhotoCard({
 
 export function GalleryApp() {
   const [tab, setTab] = useState<Tab>("timeline");
+  const [phoneView, setPhoneView] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [density, setDensity] = useState(3);
+  const [viewError, setViewError] = useState(false);
+  const showTools = !phoneView || toolsOpen;
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [onThisDayPhotos, setOnThisDayPhotos] = useState<Photo[]>([]);
   const [folders, setFolders] = useState<FolderSummary[]>([]);
@@ -220,6 +235,11 @@ export function GalleryApp() {
   const [hideOnThisDay, setHideOnThisDay] = useState(false);
 
   useEffect(() => {
+    try {
+      setPhoneView(localStorage.getItem("fg_view") === "iphone");
+    } catch {
+      setViewError(true);
+    }
     try {
       const parsed = JSON.parse(localStorage.getItem("fg_searches") || "[]");
       if (Array.isArray(parsed)) setSavedSearches(parsed.filter(s => typeof s === "string"));
@@ -717,6 +737,7 @@ export function GalleryApp() {
     <PhotoCard
       key={p.id}
       photo={p}
+      compact={phoneView}
       isSelected={selectedIds.has(p.id)}
       selectMode={selectMode}
       onClick={() => {
@@ -726,18 +747,42 @@ export function GalleryApp() {
     />
   );
 
+  const gridClass = phoneView ? "phone-grid" : "grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2";
   const renderPhotoGrid = (items: Photo[]) => (
-    <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2">
+    <div className={gridClass}>
       {items.map((p, idx) => renderPhotoCard(p, idx, items))}
     </div>
   );
 
   return (
-    <div className="min-h-dvh pb-24 sm:pb-8">
+    <div className={`min-h-dvh pb-24 sm:pb-8 ${phoneView ? "phone-library" : ""}`} data-density={density}>
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
+        {phoneView && (
+          <div className="flex h-16 items-center justify-between gap-2 px-4">
+            <h1 className="min-w-0 truncate text-[28px] font-bold tracking-tight">
+              {{ timeline: "Photos", albums: "Albums", folders: "Folders", curated: "Collections", settings: "Settings" }[tab]}
+            </h1>
+            {tab !== "settings" && (
+              <div className="flex shrink-0 items-center gap-2">
+                <button className="rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold"
+                  onClick={() => { setSelectMode(!selectMode); setSelectedIds(new Set()); }}>
+                  {selectMode ? "Done" : "Select"}
+                </button>
+                <button aria-label="Search and filters" aria-expanded={toolsOpen}
+                  className="relative grid size-11 place-items-center rounded-full bg-white/10"
+                  onClick={() => setToolsOpen(!toolsOpen)}>
+                  {toolsOpen ? <X size={20} /> : <Search size={20} />}
+                  {!toolsOpen && (search || yearFilter || mediaFilter !== "all") &&
+                    <span className="absolute right-0 top-0 size-2.5 rounded-full bg-blue-400" />}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {showTools && (!phoneView || tab !== "settings") && (
         <div className="flex w-full items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 lg:px-8">
-          <div className="hidden sm:flex items-center gap-2.5">
+          {!phoneView && <div className="hidden sm:flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 text-zinc-950 shadow-lg shadow-amber-500/20">
               <ImageIcon className="h-5 w-5" />
             </div>
@@ -750,7 +795,7 @@ export function GalleryApp() {
                 {stats?.totalPhotos ?? 0} snímků
               </p>
             </div>
-          </div>
+          </div>}
 
           {/* Search */}
           <div className="relative flex flex-1 max-w-md items-center gap-1.5">
@@ -797,7 +842,7 @@ export function GalleryApp() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
+            {!phoneView && <button
               onClick={() => {
                 setSelectMode((v) => !v);
                 setSelectedIds(new Set());
@@ -812,7 +857,7 @@ export function GalleryApp() {
               <span className="hidden sm:inline">
                 {selectMode ? "Hotovo" : "Vybrat"}
               </span>
-            </button>
+            </button>}
             <a
               href="/cdn-cgi/access/logout"
               title="Odhlásit se z Cloudflare Access"
@@ -822,6 +867,7 @@ export function GalleryApp() {
             </a>
           </div>
         </div>
+        )}
 
         {/* Desktop Navigation */}
         <nav className="hidden w-full gap-1 px-6 pb-2 sm:flex lg:px-8">
@@ -857,7 +903,20 @@ export function GalleryApp() {
       {/* Main Content */}
       <main className="w-full px-1.5 py-2.5 sm:px-6 sm:py-6 lg:px-8">
         {loadError && <p role="alert" className="p-3 text-rose-300">{loadError}</p>}
-        {tab === "timeline" && !placeSearch && (
+        {phoneView && tab !== "settings" && toolsOpen && (
+          <div className="mx-3 mb-3 flex items-center justify-between text-sm">
+            <span className="flex items-center gap-2"><SlidersHorizontal size={16} /> Grid</span>
+            <div role="group" aria-label="Grid density" className="flex rounded-full bg-white/10 p-1">
+              {[2, 3, 5].map((columns, i) => (
+                <button key={columns} aria-pressed={density === columns} onClick={() => setDensity(columns)}
+                  className="rounded-full px-3 py-2 text-xs font-medium aria-pressed:bg-white/20">
+                  {["Large", "Medium", "Small"][i]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {tab === "timeline" && !placeSearch && showTools && (
           <div className="no-scrollbar flex gap-2 overflow-x-auto text-xs">
             {search.trim() && (
               <button className="mb-2 shrink-0 rounded-full bg-amber-500/15 px-3 py-2 text-amber-300"
@@ -880,7 +939,7 @@ export function GalleryApp() {
             ))}
           </div>
         )}
-        {tab !== "settings" && (
+        {tab !== "settings" && showTools && (
           <div className="mb-3 sm:mb-4 space-y-2">
             {/* Row 1: Media type + Sort + Memories */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -1057,7 +1116,7 @@ export function GalleryApp() {
         {/* Timeline Tab */}
         {tab === "timeline" && (
           <div className="space-y-4 sm:space-y-6">
-            {onThisDayPhotos.length > 0 && !search && !hideOnThisDay && (
+            {showTools && onThisDayPhotos.length > 0 && !search && !hideOnThisDay && (
               <section className="rounded-xl sm:rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-zinc-900 p-2.5 sm:p-4">
                 <div className="mb-2 sm:mb-3 flex items-center justify-between">
                   <div className="flex items-center gap-1.5 sm:gap-2">
@@ -1113,7 +1172,7 @@ export function GalleryApp() {
                   <h2 className="sticky top-[61px] sm:top-[105px] z-20 inline-block rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-zinc-200 backdrop-blur-md">
                     {monthLabel}
                   </h2>
-                  <div className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2">
+                  <div className={gridClass}>
                     {monthPhotos.map((p) => {
                       const globalIdx = photoPositions.get(p.id)!;
                       return renderPhotoCard(p, globalIdx, photos);
@@ -1387,6 +1446,31 @@ export function GalleryApp() {
         {/* Settings & Drive Sync */}
         {tab === "settings" && (
           <div className="grid gap-4 md:grid-cols-2">
+            <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 md:col-span-2">
+              <h2 className="font-semibold">Appearance</h2>
+              <div role="group" aria-label="Gallery appearance" className="flex max-w-sm rounded-full bg-black/40 p-1">
+                {(["Classic", "iPhone"] as const).map(label => (
+                  <button key={label} aria-pressed={phoneView === (label === "iPhone")}
+                    className="min-h-11 flex-1 rounded-full text-sm font-semibold aria-pressed:bg-white/20"
+                    onClick={() => {
+                      setPhoneView(label === "iPhone");
+                      setToolsOpen(false);
+                      try {
+                        localStorage.setItem("fg_view", label.toLowerCase());
+                        setViewError(false);
+                      } catch {
+                        setViewError(true);
+                      }
+                    }}>{label}</button>
+                ))}
+              </div>
+              <p className="text-xs text-zinc-400">
+                {viewError ? "Storage unavailable. This choice applies to this session only." : "Saved on this device only."}
+              </p>
+              <button className="text-sm font-medium text-blue-400" onClick={() => { setTab("timeline"); window.scrollTo(0, 0); }}>
+                View library →
+              </button>
+            </section>
             {stats?.driveConfigured && stats.iphone && (
               <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 text-sm md:col-span-2">
                 <h2 className="font-semibold">iPhone · PhotoSync → Google Drive</h2>
@@ -1763,8 +1847,11 @@ export function GalleryApp() {
         ).map(([key, label, Icon]) => (
           <button
             key={key}
+            aria-current={tab === key ? "page" : undefined}
             onClick={() => {
               setTab(key);
+              setToolsOpen(false);
+              if (phoneView) window.scrollTo(0, 0);
               setActiveFolderId(null);
               setActiveAlbumId(null);
             }}

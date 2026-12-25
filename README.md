@@ -61,6 +61,11 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
 
 ## iPhone
 
+Choose **Settings → Appearance → iPhone → View library** for a compact
+edge-to-edge grid and floating mobile navigation. Tap the magnifying glass
+to change grid density or access search, filters and memories. Switch back
+to **Classic** in the same section. Appearance is saved per browser.
+
 Add the gallery to the Home Screen in Safari. To import, share selected items
 from Apple Photos to the Google Drive app and choose a folder under the configured
 root. Run incremental sync or wait for the next check. For Live Photos, preserve

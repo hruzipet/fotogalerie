@@ -20,7 +20,65 @@ body {
   scrollbar-width: none;
 }
 
+.phone-library {
+  --tile: 140px;
+  --columns: 3;
+  background: #000;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+.phone-library[data-density="2"] { --columns: 2; --tile: 224px; }
+.phone-library[data-density="5"] { --columns: 5; --tile: 92px; }
+.phone-library > header {
+  background: rgb(0 0 0 / 72%);
+  border: none;
+}
+.phone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+  gap: 2px;
+}
+.phone-library main h2.sticky {
+  position: static;
+  background: transparent;
+  font-size: 1.125rem;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: -.025em;
+}
+.phone-library main > footer { display: none; }
+
 @media (max-width: 639px) {
+  .phone-library {
+    padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  }
+  .phone-grid {
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    margin-inline: -.375rem;
+    gap: 1px;
+  }
+  .phone-library > nav.fixed {
+    inset-inline: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    padding: 5px;
+    background: rgb(36 36 39 / 84%);
+    border: 1px solid rgb(255 255 255 / 16%);
+    border-radius: 40px;
+    box-shadow: 0 4px 22px #0007;
+  }
+  .phone-library > nav.fixed button {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 0;
+    border-radius: 30px;
+    color: white;
+  }
+  .phone-library > nav.fixed button[aria-current] {
+    background: #ffffff17;
+    color: #62b4ff;
+  }
+  .phone-library > .bottom-20 {
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
   header.sticky {
     padding-top: env(safe-area-inset-top);
   }
