@@ -9,7 +9,7 @@ import {
   addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
   getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags,
 } from "../src/lib/db";
-import { getIPhoneImportStatus, syncDriveChanges } from "../src/lib/drive";
+import { hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
 import { buildZipResponse } from "../src/lib/media";
 import { NextRequest } from "next/server";
@@ -92,7 +92,7 @@ test("ZIP keeps all 101 files, including duplicate names", async () => {
   assert.ok(archive.file("1 (2).svg"));
 });
 
-test("iPhone imports count paired Live Photos once across separate syncs and ignore other folders", async t => {
+test("Drive pairs Live Photos across separate syncs without duplicating the video", async t => {
   setSetting("drive_root_folder_id", "root");
   setSetting("drive_changes_root", "root");
   setSetting("drive_changes_token", "start");
@@ -110,14 +110,15 @@ test("iPhone imports count paired Live Photos once across separate syncs and ign
     throw new Error("Unexpected URL");
   });
   await syncDriveChanges();
-  assert.equal(getIPhoneImportStatus().images, 1);
+  assert.equal(queryPhotos({ folderId: "month" }).length, 1);
   changes = [{ file: mov }, { file: { ...mov, id: "clip", name: "IMG_1235.MOV" } }];
   await syncDriveChanges();
   await syncDriveChanges();
-  assert.deepEqual(getIPhoneImportStatus(), { images: 1, videos: 1, live: 1, ready: true });
+  assert.equal(hasIncrementalBaseline(), true);
+  assert.deepEqual(queryPhotos({ folderId: "month" }).map(p => p.id).sort(), ["drv_clip", "drv_heic"]);
   assert.equal(getPhotoById("drv_heic")?.liveVideoId, "drv_motion");
   setSetting("drive_changes_root", "wrong");
-  assert.equal(getIPhoneImportStatus().ready, false);
+  assert.equal(hasIncrementalBaseline(), false);
 });
 
 test("preview links omit private fields and disallow ZIP", async () => {

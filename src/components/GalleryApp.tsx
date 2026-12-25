@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Calendar,
+  ChevronDown,
   CirclePlay,
   Check,
   CheckSquare,
@@ -222,6 +223,9 @@ export function GalleryApp() {
   );
   const [yearFilter, setYearFilter] = useState<string>("");
   const [monthFilter, setMonthFilter] = useState<string>("");
+  const [visibleMonth, setVisibleMonth] = useState("");
+  const timeline = React.useRef<HTMLDivElement>(null);
+  const header = React.useRef<HTMLElement>(null);
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "largest">(
     "newest"
   );
@@ -513,7 +517,9 @@ export function GalleryApp() {
   const photoPositions = useMemo(() => new Map(photos.map((p, i) => [p.id, i])), [photos]);
   const groupedByMonth = useMemo(() => {
     const groups = new Map<string, Photo[]>();
-    const format = new Intl.DateTimeFormat("cs-CZ", { month: "long", year: "numeric" });
+    const format = new Intl.DateTimeFormat("cs-CZ", {
+      month: "long", year: "numeric", timeZone: phoneView ? "UTC" : undefined,
+    });
     for (const p of photos) {
       const d = new Date(p.takenAt);
       const label = Number.isNaN(d.getTime())
@@ -524,7 +530,47 @@ export function GalleryApp() {
       groups.get(cap)!.push(p);
     }
     return Array.from(groups.entries());
-  }, [photos]);
+  }, [photos, phoneView]);
+
+  useEffect(() => {
+    if (!phoneView || tab !== "timeline" || !timeline.current) return;
+    const sections = timeline.current.querySelectorAll<HTMLElement>("[data-month]");
+    if (!sections.length) {
+      setVisibleMonth("");
+      return;
+    }
+    let current = -1;
+    const trackMonth = () => {
+      const edge = header.current?.getBoundingClientRect().bottom ?? 0;
+      let index = 0;
+      let end = sections.length;
+      while (index + 1 < end) {
+        const mid = Math.floor((index + end) / 2);
+        if (sections[mid].getBoundingClientRect().top < edge) index = mid;
+        else end = mid;
+      }
+      if (current === index) return;
+      current = index;
+      setVisibleMonth(sections[index].dataset.month ?? "");
+    };
+    trackMonth();
+    window.addEventListener("scroll", trackMonth, { passive: true });
+    window.addEventListener("resize", trackMonth);
+    return () => {
+      window.removeEventListener("scroll", trackMonth);
+      window.removeEventListener("resize", trackMonth);
+    };
+  }, [phoneView, tab, groupedByMonth, density, toolsOpen, hideOnThisDay]);
+
+  const shownYear = yearFilter || visibleMonth.slice(0, 4) || years[0] || "";
+  const shownMonth = monthFilter || visibleMonth.slice(5, 7);
+  const choosePeriod = (year: string, month: string) => {
+    setYearFilter(year);
+    setMonthFilter(month);
+    setPage(1);
+    setToolsOpen(false);
+    window.scrollTo(0, 0);
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -757,7 +803,7 @@ export function GalleryApp() {
   return (
     <div className={`min-h-dvh pb-24 sm:pb-8 ${phoneView ? "phone-library" : ""}`} data-density={density}>
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
+      <header ref={header} className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
         {phoneView && (
           <div className="flex h-16 items-center justify-between gap-2 px-4">
             <h1 className="min-w-0 truncate text-[28px] font-bold tracking-tight">
@@ -777,6 +823,31 @@ export function GalleryApp() {
                     <span className="absolute right-0 top-0 size-2.5 rounded-full bg-blue-400" />}
                 </button>
               </div>
+            )}
+          </div>
+        )}
+        {phoneView && tab === "timeline" && years.length > 0 && (
+          <div className="flex items-center gap-1 px-3 pb-2" data-period={`${shownYear}-${shownMonth}`}>
+            <label className={`relative flex h-11 items-center gap-1 rounded-full px-3 font-semibold focus-within:ring-2 ${monthFilter ? "bg-blue-500/30" : "bg-white/10"}`}>
+              {MONTHS_CS.find(([m]) => m === shownMonth)?.[1] ?? "Month"}
+              <ChevronDown size={15} />
+              <select aria-label="Month" value={monthFilter} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                onChange={e => choosePeriod(shownYear, e.target.value)}>
+                <option value="">All months</option>
+                {MONTHS_CS.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
+              </select>
+            </label>
+            <label className={`relative flex h-11 items-center gap-1 rounded-full px-3 font-semibold focus-within:ring-2 ${yearFilter ? "bg-blue-500/30" : "bg-white/10"}`}>
+              {shownYear}
+              <ChevronDown size={15} />
+              <select aria-label="Year" value={yearFilter} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                onChange={e => choosePeriod(e.target.value, "")}>
+                <option value="">All years</option>
+                {years.map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </label>
+            {yearFilter && (
+              <button className="ml-auto h-11 px-3 font-medium text-blue-400" onClick={() => choosePeriod("", "")}>All</button>
             )}
           </div>
         )}
@@ -1004,7 +1075,7 @@ export function GalleryApp() {
             </div>
 
             {/* Row 2: Global Years Bar */}
-            {years.length > 0 && (
+            {years.length > 0 && !(phoneView && tab === "timeline") && (
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
                   onClick={() => {
@@ -1062,7 +1133,7 @@ export function GalleryApp() {
             )}
 
             {/* Row 4: Months with Cover Thumbnails when a Year is selected */}
-            {yearFilter && monthSummaries.length > 0 && (
+            {yearFilter && monthSummaries.length > 0 && !(phoneView && tab === "timeline") && (
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                 {monthSummaries.map((ms) => {
                   const label =
@@ -1115,7 +1186,7 @@ export function GalleryApp() {
 
         {/* Timeline Tab */}
         {tab === "timeline" && (
-          <div className="space-y-4 sm:space-y-6">
+          <div ref={timeline} className="space-y-4 sm:space-y-6">
             {showTools && onThisDayPhotos.length > 0 && !search && !hideOnThisDay && (
               <section className="rounded-xl sm:rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-zinc-900 p-2.5 sm:p-4">
                 <div className="mb-2 sm:mb-3 flex items-center justify-between">
@@ -1168,7 +1239,7 @@ export function GalleryApp() {
               </div>
             ) : (
               groupedByMonth.map(([monthLabel, monthPhotos]) => (
-                <section key={monthLabel} className="space-y-2.5">
+                <section key={monthLabel} data-month={monthPhotos[0].takenAt.slice(0, 7)} className="space-y-2.5">
                   <h2 className="sticky top-[61px] sm:top-[105px] z-20 inline-block rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-semibold text-zinc-200 backdrop-blur-md">
                     {monthLabel}
                   </h2>
@@ -1471,23 +1542,6 @@ export function GalleryApp() {
                 View library →
               </button>
             </section>
-            {stats?.driveConfigured && stats.iphone && (
-              <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 text-sm md:col-span-2">
-                <h2 className="font-semibold">iPhone · PhotoSync → Google Drive</h2>
-                <p className="text-zinc-300">
-                  {stats.iphone.ready ? "Drive checks enabled · every 10 minutes" : "A full Drive sync is required first."}
-                </p>
-                <p className="rounded-xl bg-zinc-950/70 p-3">
-                  iPhone/ · {stats.iphone.images} photos (including {stats.iphone.live} Live Photos) · {stats.iphone.videos} videos
-                </p>
-                <ol className="list-decimal space-y-1 pl-5 text-zinc-300">
-                  <li><a className="text-amber-400 underline" href={`https://drive.google.com/drive/folders/${encodeURIComponent(stats.rootFolderId)}`} target="_blank" rel="noreferrer">Open the gallery folder</a> and create an iPhone subfolder.</li>
-                  <li>In PhotoSync, select Google Drive and that iPhone folder. Keep originals, metadata and both Live Photo files.</li>
-                  <li>Test one photo, then enable AutoTransfer for new items on Wi-Fi while charging. Keep the originals on your phone.</li>
-                </ol>
-                <p className="text-xs text-zinc-400">This counts indexed files, not the status of your phone. Reopen Settings to refresh.</p>
-              </section>
-            )}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
               <div className="flex items-center gap-2.5">
                 <Cloud className="h-5 w-5 text-amber-400" />

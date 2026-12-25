@@ -12,7 +12,6 @@ import {
   type PhotoQueryOptions,
 } from "@/lib/db";
 import { geocodePlace, type GeocodedPlace } from "@/lib/geocode";
-import { getIPhoneImportStatus } from "@/lib/drive";
 
 export async function GET(req: NextRequest) {
   ensureDemoSeeded();
@@ -82,7 +81,7 @@ export async function GET(req: NextRequest) {
         search: placeOnly ? undefined : search,
       })
     : undefined;
-  const stats = includeMeta ? { ...getGalleryStats(), iphone: getIPhoneImportStatus() } : undefined;
+  const stats = includeMeta ? getGalleryStats() : undefined;
   const years = includeMeta ? getAvailableYears() : undefined;
   const monthSummaries = year ? getMonthSummaries(year, mediaType) : [];
   const clusters = hasGps ? getGpsClusters() : [];

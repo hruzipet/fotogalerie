@@ -65,6 +65,8 @@ Choose **Settings → Appearance → iPhone → View library** for a compact
 edge-to-edge grid and floating mobile navigation. Tap the magnifying glass
 to change grid density or access search, filters and memories. Switch back
 to **Classic** in the same section. Appearance is saved per browser.
+The fixed timeline header tracks the visible month and year. Tap either
+to filter the library. Selecting a year clears the month; **All** clears both.
 
 Add the gallery to the Home Screen in Safari. To import, share selected items
 from Apple Photos to the Google Drive app and choose a folder under the configured
@@ -73,12 +75,6 @@ the image and MOV with the same basename in the same folder. Browser access alon
 cannot automatically read the iOS photo library. For supported images under 32 MiB,
 open Details, prepare the original and use the system share sheet to save it.
 
-For automatic one-way uploads, open Settings in the gallery, follow the Drive
-folder link and create `iPhone` immediately inside that root. In PhotoSync on
-iOS, select that folder as the Google Drive destination, with optional device
-and year/month subfolders. Keep original names, EXIF, HEIC and MOV pairs. Test a
-new Live Photo and a video manually before enabling AutoTransfer for new items
-only. Disable deletion after transfer. AutoTransfer may require a paid license
-and is subject to iOS background limits. The gallery counts items under
-`iPhone/` and its subfolders, not pending items on the device. Drive deletions
-are reflected in the gallery; this is not a second copy of the originals.
+For automatic uploads from Synology Photos, sync the NAS photo folders to the
+configured Drive root or its subfolders. No dedicated iPhone folder is required.
+Drive deletions are reflected in the gallery; this is not a second copy of the originals.

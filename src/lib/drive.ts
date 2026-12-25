@@ -246,20 +246,6 @@ export function hasIncrementalBaseline(): boolean {
   return Boolean(getSetting("drive_changes_token")) && getSetting("drive_changes_root") === getRootFolderId();
 }
 
-export function getIPhoneImportStatus() {
-  const row = getDb().prepare(`
-    SELECT count(*) FILTER (WHERE mime_type LIKE 'image/%') AS images,
-           count(*) FILTER (WHERE mime_type LIKE 'video/%') AS videos,
-           count(*) FILTER (WHERE live_video_id IS NOT NULL) AS live
-    FROM photos WHERE is_demo=0 AND is_live_companion=0
-      AND (folder_path = 'NAS_ZALOHA/iPhone' COLLATE NOCASE OR folder_path LIKE 'NAS\\_ZALOHA/iPhone/%' ESCAPE '\\')
-  `).get();
-  return {
-    images: Number(row?.images), videos: Number(row?.videos), live: Number(row?.live),
-    ready: isDriveConfigured() && hasIncrementalBaseline(),
-  };
-}
-
 /** Applies only what changed in Drive since the last sync; returns null when a full sync is needed. */
 export async function syncDriveChanges(
   rootFolderId?: string
