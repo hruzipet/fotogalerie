@@ -5,23 +5,28 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
+    "test": "tsx --test tests/*.test.ts",
     "start": "node .next/standalone/server.js",
     "lint": "next lint"
   },
   "dependencies": {
     "@types/leaflet": "^1.9.23",
-    "jszip": "^3.10.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sharp": "^0.35.6",
+    "yazl": "^3.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.8",
     "@types/node": "^22.15.29",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.5",
+    "@types/yazl": "^3.3.1",
+    "jszip": "^3.10.1",
+    "tsx": "^4.20.0",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3"
   }

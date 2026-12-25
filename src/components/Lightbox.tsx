@@ -25,6 +25,8 @@ interface LightboxProps {
   photos: Photo[];
   initialIndex: number;
   readOnly?: boolean;
+  allowOriginals?: boolean;
+  onSearch?: (tag: string) => void;
   shareToken?: string;
   onClose: () => void;
   onToggleFavorite?: (photoId: string) => void;
@@ -35,6 +37,8 @@ export function Lightbox({
   photos,
   initialIndex,
   readOnly = false,
+  allowOriginals = true,
+  onSearch,
   shareToken,
   onClose,
   onToggleFavorite,
@@ -52,6 +56,8 @@ export function Lightbox({
   const [commentText, setCommentText] = useState("");
   const [commentAuthor, setCommentAuthor] = useState("Petr");
   const [newTag, setNewTag] = useState("");
+  const [prepared, setPrepared] = useState<{ id: string; file: File } | null>(null);
+  const [shareError, setShareError] = useState("");
 
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -134,6 +140,7 @@ export function Lightbox({
     ? `/api/share/${shareToken}/photo/${photo.id}/file`
     : `/api/photos/${photo.id}/file`;
   const downloadUrl = `${fileUrl}?download=1`;
+  const shareFile = prepared?.id === photo.id ? prepared.file : null;
   const liveVideoUrl = photo.liveVideoId
     ? shareToken
       ? `/api/share/${shareToken}/photo/${photo.liveVideoId}/file`
@@ -168,6 +175,11 @@ export function Lightbox({
       <div
         className="relative flex flex-1 items-center justify-center overflow-hidden select-none"
         onTouchStart={(e) => {
+          if (zoomed || e.touches.length !== 1 || (window.visualViewport?.scale ?? 1) > 1) {
+            touchStartX.current = null;
+            touchStartY.current = null;
+            return;
+          }
           touchStartX.current = e.touches[0].clientX;
           touchStartY.current = e.touches[0].clientY;
         }}
@@ -180,6 +192,8 @@ export function Lightbox({
             else goNext();
           } else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) {
             onClose();
+          } else if (dy < -90 && Math.abs(dy) > Math.abs(dx)) {
+            setShowInfo(true);
           }
           touchStartX.current = null;
           touchStartY.current = null;
@@ -189,7 +203,7 @@ export function Lightbox({
         {/* Top Bar */}
         {showControls && (
           <div
-            className="absolute inset-x-0 top-0 z-20 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 py-3 sm:px-6"
+            className="absolute inset-x-0 top-0 z-20 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:px-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 min-w-0">
@@ -227,7 +241,7 @@ export function Lightbox({
                   title="Přehrát Live Photo"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>LIVE</span>
+                  <span className="hidden sm:inline">LIVE</span>
                 </button>
               )}
 
@@ -278,7 +292,7 @@ export function Lightbox({
                 </button>
               )}
 
-              <a
+              {allowOriginals && <a
                 href={downloadUrl}
                 download
                 className="flex h-10 items-center gap-1.5 rounded-full bg-amber-500 px-3.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
@@ -286,7 +300,7 @@ export function Lightbox({
               >
                 <Download className="h-4 w-4" />
                 <span className="hidden sm:inline">Stáhnout</span>
-              </a>
+              </a>}
 
               <button
                 onClick={() => setShowInfo((v) => !v)}
@@ -379,9 +393,9 @@ export function Lightbox({
                   </span>
                 </>
               )}
-              <span className="hidden sm:inline text-zinc-400">
+              {photo.folderPath && <span className="hidden sm:inline text-zinc-400">
                 • {photo.folderPath}
-              </span>
+              </span>}
             </div>
             {photo.lat !== null && photo.lng !== null && (
               <a
@@ -427,7 +441,7 @@ export function Lightbox({
       {/* Info & Comments Drawer */}
       {showInfo && (
         <aside
-          className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-zinc-800 bg-zinc-900/95 p-5 backdrop-blur-xl sm:static overflow-y-auto"
+          className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l border-zinc-800 bg-zinc-900/95 p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] backdrop-blur-xl sm:static overflow-y-auto"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="mb-4 flex items-center justify-between">
@@ -443,6 +457,31 @@ export function Lightbox({
           </div>
 
           <div className="space-y-4 text-sm">
+            {!readOnly && !isVideo && photo.sizeBytes < 32 * 1024 * 1024 && typeof navigator !== "undefined" && typeof navigator.canShare === "function" && (
+              <div>
+                <button className="w-full rounded-xl bg-amber-500 p-3 font-medium text-black"
+                  onClick={async () => {
+                    setShareError("");
+                    try {
+                      if (shareFile) {
+                        await navigator.share({ files: [shareFile] });
+                        return;
+                      }
+                      const res = await fetch(downloadUrl);
+                      if (!res.ok) throw new Error("Download failed");
+                      const file = new File([await res.blob()], photo.name, { type: photo.mimeType });
+                      if (!navigator.canShare({ files: [file] })) throw new Error("Unsupported format");
+                      setPrepared({ id: photo.id, file });
+                    } catch (error) {
+                      if (!(error instanceof DOMException && error.name === "AbortError")) {
+                        setShareError("Sharing unavailable. Use Download instead.");
+                      }
+                    }
+                  }}>{shareFile ? "Share original / Save to Photos" : "Prepare original for sharing"}</button>
+                <p className="mt-1 text-xs text-zinc-400">Originals may include GPS coordinates.</p>
+                {shareError && <p role="alert">{shareError}</p>}
+              </div>
+            )}
             <div className="rounded-xl bg-zinc-800/60 p-3.5 space-y-2">
               <div className="font-medium text-white break-all">
                 {photo.name}
@@ -490,12 +529,25 @@ export function Lightbox({
               <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
                 <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-amber-400">
                   <Sparkles className="h-3.5 w-3.5" />
-                  AI popis (připraveno)
+                  AI description
                 </div>
                 <p className="text-xs text-zinc-200">{photo.aiCaption}</p>
               </div>
             )}
 
+            {onSearch && photo.aiObjects.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {photo.aiObjects.map(tag => (
+                  <button key={tag} onClick={() => onSearch(tag)}
+                    className="rounded-full bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!readOnly && (
+            <>
             {/* Tags */}
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
@@ -533,6 +585,8 @@ export function Lightbox({
             </div>
 
             {/* Comments */}
+            </>
+            )}
             {!readOnly && (
               <div className="space-y-2.5 border-t border-zinc-800 pt-4">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">

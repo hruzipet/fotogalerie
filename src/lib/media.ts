@@ -1,4 +1,6 @@
-import JSZip from "jszip";
+import { Readable } from "node:stream";
+import { ZipFile } from "yazl";
+import sharp from "sharp";
 import { NextResponse } from "next/server";
 import { renderDemoSvg } from "./demo-seed";
 import { fetchDriveFileStream, getDriveThumbnail } from "./drive";
@@ -104,28 +106,63 @@ export async function servePhotoFile(
   });
 }
 
+export async function sharedPreview(photo: Photo, size: number) {
+  if (photo.isDemo) return servePhotoThumb(photo);
+  const thumb = await getDriveThumbnail(photo.driveFileId, size);
+  if (!thumb) return new NextResponse("Preview unavailable", { status: 404 });
+  const bytes = await sharp(thumb.buffer).rotate().jpeg().toBuffer();
+  return new NextResponse(new Uint8Array(bytes), {
+    headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store" },
+  });
+}
+
+async function* zipContent(photo: Photo) {
+  if (photo.isDemo) {
+    yield Buffer.from(renderDemoSvg(photo.id, false));
+    return;
+  }
+  const response = await fetchDriveFileStream(photo.driveFileId);
+  if (!response.ok || !response.body) throw new Error(`Drive download failed (${response.status})`);
+  const reader = response.body.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
 export async function buildZipResponse(
   photos: Photo[],
   filename: string
 ): Promise<NextResponse> {
-  const zip = new JSZip();
-
-  for (const photo of photos.slice(0, 100)) {
-    if (photo.isDemo) {
-      const svg = renderDemoSvg(photo.id, false);
-      const name = photo.name.replace(/\.\w+$/, ".svg");
-      zip.file(name, svg);
-    } else {
-      const res = await fetchDriveFileStream(photo.driveFileId);
-      if (res.ok) {
-        const buf = await res.arrayBuffer();
-        zip.file(photo.name, buf);
-      }
+  const zip = new ZipFile();
+  const output = zip.outputStream as Readable;
+  let current: Readable | undefined;
+  output.on("close", () => current?.destroy());
+  zip.on("error", (error) => output.destroy(error));
+  const used = new Set<string>();
+  for (const photo of photos) {
+    const raw = photo.isDemo ? photo.name.replace(/\.\w+$/, ".svg") : photo.name;
+    const base = raw.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[. ]+/, "") || "photo";
+    let name = base;
+    let number = 1;
+    while (used.has(name.normalize().toLowerCase())) {
+      name = base.replace(/(\.[^.]+)?$/, ` (${++number})$1`);
     }
+    used.add(name.normalize().toLowerCase());
+    zip.addReadStreamLazy(name, { compress: false }, (ready) => {
+      if (output.destroyed) return;
+      current = Readable.from(zipContent(photo));
+      current.on("error", (error) => output.destroy(error));
+      ready(null, current);
+    });
   }
-
-  const zipBytes = await zip.generateAsync({ type: "uint8array" });
-  return new NextResponse(new Uint8Array(zipBytes), {
+  zip.end();
+  return new NextResponse(Readable.toWeb(output) as ReadableStream<Uint8Array>, {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="${encodeURIComponent(filename)}"`,

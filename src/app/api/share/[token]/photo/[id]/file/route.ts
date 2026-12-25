@@ -5,7 +5,7 @@ import {
   isPhotoInAlbum,
   verifyShareCookie,
 } from "@/lib/db";
-import { servePhotoFile } from "@/lib/media";
+import { servePhotoFile, sharedPreview } from "@/lib/media";
 
 export async function GET(
   req: NextRequest,
@@ -34,5 +34,9 @@ export async function GET(
   }
 
   const isDownload = req.nextUrl.searchParams.get("download") === "1";
+  if (!link.allowOriginals) {
+    if (isDownload) return new NextResponse("Preview only", { status: 403 });
+    return sharedPreview(photo, 2048);
+  }
   return servePhotoFile(photo, isDownload, req.headers.get("range"));
 }

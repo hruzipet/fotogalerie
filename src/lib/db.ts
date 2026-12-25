@@ -108,6 +108,30 @@ export function getDb(): DatabaseSync {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS gemini_jobs (
+      photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      revision TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_at INTEGER NOT NULL DEFAULT 0,
+      model TEXT, caption TEXT, objects TEXT, error TEXT, completed_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS photo_search (
+      photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      content TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS search_dirty (
+      photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS queue_photo_search AFTER INSERT ON photos
+    BEGIN INSERT INTO search_dirty VALUES (NEW.id) ON CONFLICT DO NOTHING; END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_photo_search
+    AFTER UPDATE OF name, folder_path, taken_at, tags, ai_objects, ai_caption, camera_model ON photos
+    BEGIN INSERT INTO search_dirty VALUES (NEW.id) ON CONFLICT DO NOTHING; END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_gemini_search
+    AFTER UPDATE OF caption, objects ON gemini_jobs
+    BEGIN INSERT INTO search_dirty VALUES (NEW.photo_id) ON CONFLICT DO NOTHING; END;
+
     CREATE TABLE IF NOT EXISTS geocode_cache (
       query TEXT PRIMARY KEY,
       display_name TEXT NOT NULL,
@@ -119,6 +143,9 @@ export function getDb(): DatabaseSync {
   `);
 
   // Safe migrations for existing databases
+  if (!db.prepare("PRAGMA table_info(share_links)").all().some(r => r.name === "allow_originals")) {
+    db.exec("ALTER TABLE share_links ADD COLUMN allow_originals INTEGER NOT NULL DEFAULT 1");
+  }
   const cols = db.prepare("PRAGMA table_info(photos)").all() as { name: string }[];
   const colNames = new Set(cols.map((c) => c.name));
   if (!colNames.has("live_video_id")) {
@@ -134,6 +161,13 @@ export function getDb(): DatabaseSync {
   }
   if (!colNames.has("ai_model")) {
     db.exec("ALTER TABLE photos ADD COLUMN ai_model TEXT;");
+  }
+  if (!colNames.has("content_revision")) {
+    db.exec("ALTER TABLE photos ADD COLUMN content_revision TEXT");
+  }
+  if (!colNames.has("clip_retry_at")) {
+    db.exec("ALTER TABLE photos ADD COLUMN clip_retry_at INTEGER");
+    db.exec("UPDATE photos SET clip_retry_at=0 WHERE ai_embedding=zeroblob(2048)");
   }
 
   dbInstance = db;
@@ -243,8 +277,8 @@ function rowToPhoto(row: Record<string, unknown>): Photo {
     lng: row.lng !== null && row.lng !== undefined ? Number(row.lng) : null,
     isFavorite: Number(row.is_favorite) === 1,
     tags: safeJsonArray(row.tags),
-    aiCaption: row.ai_caption ? String(row.ai_caption) : null,
-    aiObjects: safeJsonArray(row.ai_objects),
+    aiCaption: row.gemini_caption ? String(row.gemini_caption) : row.ai_caption ? String(row.ai_caption) : null,
+    aiObjects: [...new Set([...safeJsonArray(row.ai_objects), ...safeJsonArray(row.gemini_objects)])],
     isDemo: Number(row.is_demo) === 1,
     liveVideoId: row.live_video_id ? String(row.live_video_id) : null,
   };
@@ -309,6 +343,39 @@ export interface PhotoQueryOptions {
   offset?: number;
 }
 
+function normalizeSearch(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+function addSearch(text: string, conditions: string[], params: (string | number)[], table: "p" | "photos") {
+  const db = getDb();
+  const missing = db.prepare(`
+    SELECT p.id, concat_ws(' ', p.name, p.folder_path, p.taken_at, p.tags,
+      p.ai_objects, p.ai_caption, p.camera_model, g.caption, g.objects) AS content
+    FROM search_dirty d JOIN photos p ON p.id=d.photo_id
+    LEFT JOIN gemini_jobs g ON g.photo_id=p.id
+  `);
+  const insert = db.prepare("INSERT OR REPLACE INTO photo_search VALUES (?, ?)");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!getSetting("search_initialized")) {
+      db.exec("INSERT OR IGNORE INTO search_dirty SELECT id FROM photos");
+      setSetting("search_initialized", "1");
+    }
+    for (const row of missing.iterate()) {
+      insert.run(row.id, normalizeSearch(String(row.content)));
+    }
+    db.exec("DELETE FROM search_dirty");
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  const terms = normalizeSearch(text.trim()).split(/\s+/);
+  conditions.push(`${table}.id IN (SELECT photo_id FROM photo_search WHERE ${terms.map(() => "instr(content, ?) > 0").join(" AND ")})`);
+  params.push(...terms);
+}
+
 function buildPhotoWhere(opts: PhotoQueryOptions): {
   joinClause: string;
   whereClause: string;
@@ -353,11 +420,7 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
     params.push(`${mm}-${dd}`);
   }
   if (opts.search && opts.search.trim()) {
-    const q = `%${opts.search.trim().toLowerCase()}%`;
-    conditions.push(
-      "(lower(p.name) LIKE ? OR lower(p.folder_path) LIKE ? OR lower(p.tags) LIKE ? OR lower(p.ai_objects) LIKE ? OR lower(COALESCE(p.ai_caption, '')) LIKE ? OR lower(COALESCE(p.camera_model, '')) LIKE ?)"
-    );
-    params.push(q, q, q, q, q, q);
+    addSearch(opts.search, conditions, params, "p");
   }
 
   let joinClause = "";
@@ -396,11 +459,15 @@ export function queryPhotos(opts: PhotoQueryOptions = {}): Photo[] {
         : "p.taken_at DESC, p.name ASC";
 
   const sql = `
-    SELECT p.*
+    SELECT p.id, p.name, p.drive_file_id, p.mime_type, p.folder_id, p.folder_path,
+      p.size_bytes, p.width, p.height, p.taken_at, p.created_at, p.camera_make,
+      p.camera_model, p.lat, p.lng, p.is_favorite, p.tags, p.ai_caption, p.ai_objects,
+      p.is_demo, p.live_video_id, g.caption AS gemini_caption, g.objects AS gemini_objects
     FROM photos p
+    LEFT JOIN gemini_jobs g ON g.photo_id = p.id
     ${joinClause}
     ${whereClause}
-    ORDER BY ${orderBy}
+    ORDER BY ${orderBy}, p.id
     LIMIT ? OFFSET ?
   `;
   params.push(limit, offset);
@@ -536,8 +603,8 @@ export function getPendingAiPhotos(limit = 64): {
     .prepare(`
       SELECT
         COUNT(*) AS total_images,
-        SUM(CASE WHEN ai_embedding IS NOT NULL THEN 1 ELSE 0 END) AS total_indexed,
-        SUM(CASE WHEN ai_embedding IS NULL THEN 1 ELSE 0 END) AS total_pending
+        SUM(CASE WHEN ai_embedding IS NOT NULL AND clip_retry_at IS NULL THEN 1 ELSE 0 END) AS total_indexed,
+        SUM(CASE WHEN ai_embedding IS NULL OR clip_retry_at IS NOT NULL THEN 1 ELSE 0 END) AS total_pending
       FROM photos
       WHERE is_live_companion = 0 AND mime_type LIKE 'image/%'
     `)
@@ -551,7 +618,8 @@ export function getPendingAiPhotos(limit = 64): {
     .prepare(`
       SELECT id, name
       FROM photos
-      WHERE is_live_companion = 0 AND mime_type LIKE 'image/%' AND ai_embedding IS NULL
+      WHERE is_live_companion = 0 AND mime_type LIKE 'image/%'
+        AND ((ai_embedding IS NULL AND clip_retry_at IS NULL) OR clip_retry_at<=unixepoch())
       ORDER BY taken_at DESC
       LIMIT ?
     `)
@@ -577,7 +645,7 @@ export function saveAiEmbeddings(
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE photos
-    SET ai_embedding = ?, ai_model = ?, ai_objects = ?, ai_caption = COALESCE(?, ai_caption)
+    SET ai_embedding = ?, ai_model = ?, ai_objects = ?, ai_caption = COALESCE(?, ai_caption), clip_retry_at=NULL
     WHERE id = ?
   `);
 
@@ -587,6 +655,10 @@ export function saveAiEmbeddings(
     for (const item of items) {
       if (!Array.isArray(item.embedding) || item.embedding.length === 0) continue;
       const f32 = new Float32Array(item.embedding);
+      if (f32.every(n => n === 0)) {
+        db.prepare("UPDATE photos SET clip_retry_at=unixepoch()+86400 WHERE id=? AND (ai_embedding IS NULL OR clip_retry_at IS NOT NULL)").run(item.id);
+        continue;
+      }
       const buf = Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
       stmt.run(
         buf,
@@ -609,7 +681,7 @@ export function searchByEmbedding(vector: number[], limit = 60): Photo[] {
   const db = getDb();
   const rows = db
     .prepare(
-      "SELECT * FROM photos WHERE is_live_companion = 0 AND ai_embedding IS NOT NULL"
+      "SELECT * FROM photos WHERE is_live_companion = 0 AND ai_embedding IS NOT NULL AND clip_retry_at IS NULL"
     )
     .all() as Record<string, unknown>[];
 
@@ -640,7 +712,8 @@ export function searchByEmbedding(vector: number[], limit = 60): Photo[] {
 
 export function getPhotoById(id: string): Photo | null {
   const db = getDb();
-  const row = db.prepare("SELECT * FROM photos WHERE id = ?").get(id) as
+  const row = db.prepare(`SELECT p.*, g.caption AS gemini_caption, g.objects AS gemini_objects
+    FROM photos p LEFT JOIN gemini_jobs g ON g.photo_id=p.id WHERE p.id=?`).get(id) as
     | Record<string, unknown>
     | undefined;
   return row ? rowToPhoto(row) : null;
@@ -737,9 +810,7 @@ export function getFolders(opts?: {
     conds.push("mime_type LIKE 'video/%'");
   }
   if (opts?.search && opts.search.trim()) {
-    const q = `%${opts.search.trim().toLowerCase()}%`;
-    conds.push("(lower(folder_path) LIKE ? OR lower(name) LIKE ?)");
-    params.push(q, q);
+    addSearch(opts.search, conds, params, "photos");
   }
 
   const where = `WHERE ${conds.join(" AND ")}`;
@@ -880,6 +951,7 @@ export function getShareLinks(): ShareLink[] {
     albumName: r.album_name ? String(r.album_name) : undefined,
     title: String(r.title),
     hasPin: Boolean(r.pin_hash),
+    allowOriginals: Boolean(r.allow_originals),
     expiresAt: r.expires_at ? String(r.expires_at) : null,
     createdAt: String(r.created_at),
     views: Number(r.views ?? 0),
@@ -890,7 +962,8 @@ export function createShareLink(
   albumId: string,
   title: string,
   pin?: string,
-  expiresInDays?: number
+  expiresInDays?: number,
+  allowOriginals = false
 ): ShareLink {
   const db = getDb();
   const token = crypto.randomBytes(16).toString("base64url");
@@ -902,14 +975,15 @@ export function createShareLink(
   const pinHash = pin && pin.trim() ? hashPin(pin.trim()) : null;
 
   db.prepare(
-    "INSERT INTO share_links (token, album_id, title, pin_hash, expires_at, created_at, views) VALUES (?, ?, ?, ?, ?, ?, 0)"
-  ).run(token, albumId, title.trim(), pinHash, expiresAt, createdAt);
+    "INSERT INTO share_links (token, album_id, title, pin_hash, expires_at, created_at, views, allow_originals) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"
+  ).run(token, albumId, title.trim(), pinHash, expiresAt, createdAt, Number(allowOriginals));
 
   return {
     token,
     albumId,
     title: title.trim(),
     hasPin: Boolean(pinHash),
+    allowOriginals,
     expiresAt,
     createdAt,
     views: 0,
@@ -938,6 +1012,7 @@ export function verifyShareLink(
     albumName: row.album_name ? String(row.album_name) : undefined,
     title: String(row.title),
     hasPin: Boolean(row.pin_hash),
+    allowOriginals: Boolean(row.allow_originals),
     expiresAt: row.expires_at ? String(row.expires_at) : null,
     createdAt: String(row.created_at),
     views: Number(row.views ?? 0),
@@ -988,6 +1063,7 @@ export function getValidShareLink(token: string): ShareLink | null {
     albumName: row.album_name ? String(row.album_name) : undefined,
     title: String(row.title),
     hasPin: Boolean(row.pin_hash),
+    allowOriginals: Boolean(row.allow_originals),
     expiresAt: row.expires_at ? String(row.expires_at) : null,
     createdAt: String(row.created_at),
     views: Number(row.views ?? 0),

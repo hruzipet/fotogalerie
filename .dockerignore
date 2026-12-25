@@ -5,3 +5,6 @@ data
 .env
 .env.local
 *.log
+.venv-ai
+tsconfig.tsbuildinfo
+k8s/secret.yaml

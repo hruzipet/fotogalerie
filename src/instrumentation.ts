@@ -5,6 +5,25 @@ export async function register() {
 
   const { hasIncrementalBaseline, syncDriveChanges } = await import("./lib/drive");
   const { isDriveConfigured } = await import("./lib/db");
+  if (isDriveConfigured() && process.env.DATA_DIR) {
+    const { dailyBackup } = await import("./lib/backup");
+    const runBackup = () => dailyBackup().catch(error => console.error("Daily backup failed:", error));
+    setTimeout(runBackup, 60000).unref();
+    setInterval(runBackup, HOUR_MS).unref();
+  }
+  if (process.env.GEMINI_ENABLED === "true") {
+    const { processNextPhoto } = await import("./lib/gemini");
+    const tick = async () => {
+      try {
+        await processNextPhoto();
+      } catch (error) {
+        console.error("Gemini queue error:", error);
+      } finally {
+        setTimeout(tick, 30000).unref();
+      }
+    };
+    setTimeout(tick, 30000).unref();
+  }
 
   setInterval(() => {
     // Never starts a full crawl on its own: needs one manual full sync for the baseline

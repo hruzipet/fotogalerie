@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createShareLink, getShareLinks } from "@/lib/db";
+import { createShareLink, getDb, getShareLinks } from "@/lib/db";
+
+export async function DELETE(req: NextRequest) {
+  const { token } = await req.json();
+  if (typeof token !== "string") return NextResponse.json({ error: "Token required" }, { status: 400 });
+  getDb().prepare("DELETE FROM share_links WHERE token=?").run(token);
+  return NextResponse.json({ links: getShareLinks() });
+}
 
 export async function GET() {
   return NextResponse.json({ links: getShareLinks() });
@@ -11,6 +18,7 @@ export async function POST(req: NextRequest) {
     title?: string;
     pin?: string;
     expiresInDays?: number;
+    allowOriginals?: boolean;
   };
   if (!body.albumId || !body.title) {
     return NextResponse.json(
@@ -23,7 +31,8 @@ export async function POST(req: NextRequest) {
     body.albumId,
     body.title,
     body.pin,
-    body.expiresInDays
+    body.expiresInDays,
+    body.allowOriginals === true
   );
   return NextResponse.json({ link, links: getShareLinks() });
 }

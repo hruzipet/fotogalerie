@@ -26,6 +26,7 @@ export async function POST(
     }
   }
 
-  const photos = queryPhotos({ albumId: link.albumId, limit: 100 });
+  if (!link.allowOriginals) return new NextResponse("Preview only", { status: 403 });
+  const photos = queryPhotos({ albumId: link.albumId, limit: -1 });
   return buildZipResponse(photos, `${link.title || "album"}.zip`);
 }

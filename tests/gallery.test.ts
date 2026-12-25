@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import JSZip from "jszip";
+import sharp from "sharp";
+import {
+  addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
+  getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags,
+} from "../src/lib/db";
+import { syncDriveChanges } from "../src/lib/drive";
+import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
+import { buildZipResponse } from "../src/lib/media";
+import { NextRequest } from "next/server";
+import { GET as listPhotos } from "../src/app/api/photos/route";
+import { POST as openShare } from "../src/app/api/share/[token]/route";
+import { POST as downloadShare } from "../src/app/api/share/[token]/download-zip/route";
+
+const dir = mkdtempSync(join(tmpdir(), "gallery-test-"));
+Object.assign(process.env, {
+  DATA_DIR: dir, GOOGLE_CLIENT_ID: "test", GOOGLE_CLIENT_SECRET: "test",
+  GOOGLE_REFRESH_TOKEN: "test", GEMINI_ENABLED: "false", GEMINI_EXCLUDE_FOLDERS: "",
+  GEMINI_API_KEY: "test", GEMINI_MODEL: "gemini-test",
+});
+after(() => {
+  getDb().close();
+  rmSync(dir, { recursive: true });
+});
+
+test("incremental import, private local search and revision-aware pilot", async t => {
+  setSetting("drive_changes_root", "root");
+  setSetting("drive_changes_token", "start");
+  const file = { id: "one", name: "Řeka.jpg", mimeType: "image/jpeg", parents: ["root"], md5Checksum: "first" };
+  const image = await sharp({ create: { width: 20, height: 20, channels: 3, background: "red" } })
+    .jpeg().withMetadata().toBuffer();
+  let requests = 0;
+  let externalSearches = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "test", expires_in: 3600 });
+    if (url.includes("/changes?")) return Response.json({ changes: [{ file }], newStartPageToken: "next" });
+    if (url.includes("nominatim")) externalSearches++;
+    if (url.includes("thumbnailLink")) return Response.json({ thumbnailLink: "https://example.invalid/image" });
+    if (url.includes("example.invalid")) return new Response(new Uint8Array(image));
+    if (url.includes(":generateContent")) {
+      requests++;
+      const body = JSON.parse(String(options.body));
+      const jpeg = Buffer.from(body.contents[0].parts[1].inlineData.data, "base64");
+      assert.equal((await sharp(jpeg).metadata()).exif, undefined);
+      const text = JSON.stringify({ caption: "Děti u vody", tags: ["pláž"] });
+      return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+    }
+    throw new Error("Unexpected network request");
+  });
+  await syncDriveChanges("root");
+  await processNextPhoto();
+  assert.equal(requests, 0);
+  assert.equal(geminiStatus().pending, 1);
+  assert.equal(saveAiEmbeddings("clip", [{ id: "drv_one", embedding: Array(512).fill(0) }]), 0);
+  assert.equal(getPendingAiPhotos().totalIndexed, 0);
+  assert.equal(getPendingAiPhotos().photos.length, 0);
+  updatePhotoTags("drv_one", ["Příroda"]);
+  assert.equal(queryPhotos({ search: "priroda REKA" }).length, 1);
+  await listPhotos(new NextRequest("https://example.invalid/api/photos?q=notfound"));
+  assert.equal(externalSearches, 0);
+  process.env.GEMINI_ENABLED = "true";
+  await processNextPhoto();
+  assert.equal(geminiStatus().completed, 1);
+  assert.equal(getFolders({ search: "deti priroda" }).length, 1);
+  assert.equal(queryPhotos({ search: "plaz" }).length, 1);
+  await syncDriveChanges("root");
+  await processNextPhoto();
+  assert.equal(requests, 1);
+  file.md5Checksum = "second";
+  await syncDriveChanges("root");
+  assert.equal(queryPhotos({ search: "plaz" }).length, 0);
+  assert.deepEqual(getPhotoById("drv_one")?.tags, ["Příroda"]);
+  setSetting("gemini_requests", "100");
+  await processNextPhoto();
+  assert.equal(requests, 1);
+});
+
+test("ZIP keeps all 101 files, including duplicate names", async () => {
+  const photo = getPhotoById("drv_one");
+  assert.ok(photo);
+  const files = Array.from({ length: 101 }, (_, i) => ({
+    ...photo, isDemo: true, name: `${Math.max(i, 1)}.jpg`,
+  }));
+  const response = await buildZipResponse(files, "demo.zip");
+  const archive = await JSZip.loadAsync(await response.arrayBuffer(), { checkCRC32: true });
+  assert.equal(Object.keys(archive.files).length, 101);
+  assert.ok(archive.file("1 (2).svg"));
+});
+
+test("preview links omit private fields and disallow ZIP", async () => {
+  const album = createAlbum("Demo");
+  addPhotosToAlbum(album.id, ["drv_one"]);
+  const { token } = createShareLink(album.id, "Demo");
+  const request = new NextRequest("https://example.invalid", { method: "POST", body: "{}" });
+  const ctx = { params: Promise.resolve({ token }) };
+  const data = await (await openShare(request, ctx)).json();
+  assert.equal(data.photos.length, 1);
+  assert.equal(data.photos[0].driveFileId, undefined);
+  assert.equal(data.photos[0].lat, null);
+  assert.deepEqual(data.photos[0].tags, []);
+  assert.equal((await downloadShare(request, ctx)).status, 403);
+});

@@ -46,6 +46,7 @@ export interface ShareLink {
   albumName?: string;
   title: string;
   hasPin: boolean;
+  allowOriginals: boolean;
   expiresAt: string | null;
   createdAt: string;
   views: number;

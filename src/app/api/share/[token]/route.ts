@@ -62,7 +62,12 @@ export async function POST(
 
   pinAttempts.delete(attemptKey);
 
-  const photos = queryPhotos({ albumId: result.link.albumId, limit: 500 });
+  const photos = queryPhotos({ albumId: result.link.albumId, limit: -1 }).map((photo) => ({
+    id: photo.id, name: photo.name, takenAt: photo.takenAt, width: photo.width, height: photo.height,
+    mimeType: result.link?.allowOriginals ? photo.mimeType : "image/jpeg",
+    sizeBytes: photo.sizeBytes, tags: [], aiObjects: [], lat: null, lng: null,
+    folderPath: "", cameraMake: null, cameraModel: null, aiCaption: null,
+  }));
   const res = NextResponse.json(
     {
       valid: true,

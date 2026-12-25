@@ -26,3 +26,43 @@ kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 kubectl apply -f k8s/ingress.yaml
 ```
+
+## Operations
+
+Use Node 24, `npm ci`, `npm test` and `npm run build`. Keep the private application
+and all management routes behind an authenticated gateway (including `/api/share`
+itself). The application assumes a trusted upstream. Use one replica with a
+persistent `DATA_DIR`. The release workflow publishes a commit-specific image tag.
+
+- Run a full Drive sync once to establish the baseline. Hourly incremental sync
+  queues new images and known content changes, not videos or historical crawls.
+  Existing files without a revision establish one on their first update. A size
+  change can be detected even before that. Failed CLIP thumbnails retry after 24h.
+- Gemini is off by default. Set `GEMINI_API_KEY`, `GEMINI_MODEL` and
+  `GEMINI_ENABLED=true` in the gallery Secret only after approving the provider,
+  privacy terms and budget, then roll out a new pod. `GEMINI_EXCLUDE_FOLDERS`
+  accepts comma-separated, case-sensitive folder path fragments. Excluded jobs
+  stay queued. Only re-encoded JPEG previews up to 1024 px leave the server,
+  without EXIF. A pilot allows 100 requests **in total**, including retries
+  (three attempts per image). This is not a currency limit. Usage is persisted
+  in SQLite, not in the provider account. Disable the flag to pause.
+- Local search matches all words across fields, including year, tags and Czech
+  descriptions, without diacritics. Saved searches are device-local. Only the
+  explicit place mode sends text to Nominatim.
+- New links default to still previews with metadata stripped. Allowing originals
+  enables videos and ZIP downloads and exposes embedded metadata. Revocation
+  stops future server access, not copies already saved.
+- With Drive configured and `DATA_DIR` set, three daily SQLite snapshots are kept
+  in `DATA_DIR/backups` after a quick integrity check. Copy them off the volume
+  separately. Restore only with the app stopped, backing up the current database
+  and moving its WAL/SHM files aside first. Verify `PRAGMA integrity_check` before
+  restarting. Snapshots do not include the originals on Drive.
+
+## iPhone
+
+Add the gallery to the Home Screen in Safari. To import, share selected items
+from Apple Photos to the Google Drive app and choose a folder under the configured
+root. Run incremental sync or wait for the hourly check. For Live Photos, preserve
+the image and MOV with the same basename in the same folder. Browser access alone
+cannot automatically read the iOS photo library. For supported images under 32 MiB,
+open Details, prepare the original and use the system share sheet to save it.

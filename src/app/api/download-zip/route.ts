@@ -5,7 +5,7 @@ import type { Photo } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as { photoIds?: string[] };
-  const ids = Array.isArray(body.photoIds) ? body.photoIds.slice(0, 100) : [];
+  const ids = Array.isArray(body.photoIds) ? [...new Set(body.photoIds)] : [];
 
   if (ids.length === 0) {
     return NextResponse.json(
@@ -17,6 +17,9 @@ export async function POST(req: NextRequest) {
   const photos = ids
     .map((id) => getPhotoById(id))
     .filter((p): p is Photo => p !== null);
+  if (photos.length !== ids.length) {
+    return NextResponse.json({ error: "Some selected files are no longer available" }, { status: 409 });
+  }
 
   return buildZipResponse(
     photos,

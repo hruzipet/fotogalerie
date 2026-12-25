@@ -5,7 +5,7 @@ import {
   isPhotoInAlbum,
   verifyShareCookie,
 } from "@/lib/db";
-import { servePhotoThumb } from "@/lib/media";
+import { sharedPreview } from "@/lib/media";
 
 export async function GET(
   req: NextRequest,
@@ -33,5 +33,5 @@ export async function GET(
     return new NextResponse("Not found", { status: 404 });
   }
 
-  return servePhotoThumb(photo);
+  return sharedPreview(photo, 480);
 }

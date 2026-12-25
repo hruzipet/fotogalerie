@@ -30,6 +30,9 @@ export async function GET(req: NextRequest) {
   const year = sp.get("year") || undefined;
   const search = sp.get("q") || undefined;
   const placeOnly = sp.get("place") === "1";
+  if (search && (search.length > 200 || search.trim().split(/\s+/).length > 20)) {
+    return NextResponse.json({ error: "Search is too long" }, { status: 400 });
+  }
 
   let matchedPlace: GeocodedPlace | null = null;
   let lat = latParam ? Number(latParam) : undefined;
@@ -45,7 +48,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  let queryOpts: PhotoQueryOptions = {
+  const queryOpts: PhotoQueryOptions = {
     folderId: sp.get("folderId") || undefined,
     albumId: sp.get("albumId") || undefined,
     favoritesOnly: sp.get("favorites") === "1",
@@ -63,24 +66,8 @@ export async function GET(req: NextRequest) {
     offset: sp.get("offset") ? Number(sp.get("offset")) : 0,
   };
 
-  let photos = placeOnly && !matchedPlace ? [] : queryPhotos(queryOpts);
-  let totalCount = placeOnly && !matchedPlace ? 0 : countPhotos(queryOpts);
-
-  // Automatic place fallback: if text search found 0 results, try geocoding the query (e.g. "Kyjovice")
-  if (!placeOnly && search && search.trim() && totalCount === 0 && lat === undefined) {
-    matchedPlace = await geocodePlace(search);
-    if (matchedPlace) {
-      queryOpts = {
-        ...queryOpts,
-        search: undefined,
-        lat: matchedPlace.lat,
-        lng: matchedPlace.lng,
-        radiusDeg: matchedPlace.radiusDeg,
-      };
-      photos = queryPhotos(queryOpts);
-      totalCount = countPhotos(queryOpts);
-    }
-  }
+  const photos = placeOnly && !matchedPlace ? [] : queryPhotos(queryOpts);
+  const totalCount = placeOnly && !matchedPlace ? 0 : countPhotos(queryOpts);
 
   const includeMeta = sp.get("meta") !== "0";
   const includeFolders = sp.get("folders") === "1" || includeMeta;

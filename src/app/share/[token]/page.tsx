@@ -97,13 +97,15 @@ export default function ShareAlbumPage() {
           </h1>
           <p className="text-xs text-zinc-400">{photos.length} fotek</p>
         </div>
-        {photos.length > 0 && (
+        {photos.length > 0 && link?.allowOriginals && (
           <button
             onClick={async () => {
               const res = await fetch(`/api/share/${token}/download-zip`, {
                 method: "POST",
               });
-              if (res.ok) {
+              if (!res.ok) {
+                alert("Download failed. Please reopen the album.");
+              } else {
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
@@ -143,6 +145,7 @@ export default function ShareAlbumPage() {
           photos={photos}
           initialIndex={lightboxIndex}
           readOnly
+          allowOriginals={link?.allowOriginals === true}
           shareToken={token}
           onClose={() => setLightboxIndex(null)}
         />

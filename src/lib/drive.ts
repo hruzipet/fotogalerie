@@ -96,6 +96,7 @@ interface DriveFileItem {
   size?: string;
   createdTime?: string;
   modifiedTime?: string;
+  md5Checksum?: string;
   thumbnailLink?: string;
   imageMediaMetadata?: {
     width?: number;
@@ -125,7 +126,7 @@ async function listDriveFolderChildren(
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
       fields:
-        "nextPageToken, files(id, name, mimeType, size, createdTime, modifiedTime, thumbnailLink, imageMediaMetadata, videoMediaMetadata)",
+        "nextPageToken, files(id, name, mimeType, size, createdTime, modifiedTime, md5Checksum, thumbnailLink, imageMediaMetadata, videoMediaMetadata)",
       pageSize: "200",
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
@@ -196,6 +197,27 @@ function driveItemToPhoto(item: DriveFileItem, folderId: string, folderPath: str
     lng: imgMeta?.location?.longitude ?? null,
     isDemo: false,
   };
+}
+
+function importDriveItem(item: DriveFileItem, folderId: string, pathName: string, incremental: boolean) {
+  const db = getDb();
+  const photo = driveItemToPhoto(item, folderId, pathName);
+  const previous = db.prepare("SELECT content_revision, size_bytes FROM photos WHERE id=?").get(photo.id);
+  const revision = item.md5Checksum || item.modifiedTime;
+  upsertPhoto(photo);
+  if (!revision) return;
+  const changed = previous && (previous.content_revision
+    ? previous.content_revision !== revision
+    : previous.size_bytes !== photo.sizeBytes);
+  db.prepare("UPDATE photos SET content_revision=? WHERE id=?").run(revision, photo.id);
+  if (changed) {
+    db.prepare("UPDATE photos SET ai_embedding=NULL, ai_model=NULL, ai_caption=NULL, ai_objects='[]', clip_retry_at=NULL WHERE id=?").run(photo.id);
+    db.prepare("DELETE FROM gemini_jobs WHERE photo_id=?").run(photo.id);
+  }
+  // Full crawls establish a baseline; never queue the historical archive.
+  if (incremental && (!previous || changed) && item.mimeType.startsWith("image/")) {
+    db.prepare("INSERT INTO gemini_jobs(photo_id, revision) VALUES (?, ?)").run(photo.id, revision);
+  }
 }
 
 async function driveGet<T>(accessToken: string, url: string): Promise<T> {
@@ -269,7 +291,7 @@ export async function syncDriveChanges(
     let pageToken: string | undefined = token;
     let newToken: string | undefined;
     const fields =
-      "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,size,createdTime,modifiedTime,trashed,parents,imageMediaMetadata,videoMediaMetadata))";
+      "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,size,createdTime,modifiedTime,md5Checksum,trashed,parents,imageMediaMetadata,videoMediaMetadata))";
 
     while (pageToken) {
       const params: URLSearchParams = new URLSearchParams({
@@ -307,7 +329,14 @@ export async function syncDriveChanges(
           removed += Number(res.changes);
           continue;
         }
-        upsertPhoto(driveItemToPhoto(file, parent, folderPath));
+        db.exec("BEGIN");
+        try {
+          importDriveItem(file, parent, folderPath, true);
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
         added++;
         syncProgress.syncedCount = added;
       }
@@ -347,7 +376,7 @@ export async function syncDriveFolder(
 
   const targetRoot = rootFolderId || getRootFolderId();
   const accessToken = useOAuth ? await getGoogleAccessToken() : "";
-  const maxFiles = options?.maxFiles && options.maxFiles > 0 ? options.maxFiles : 100_000;
+  const maxFiles = options?.maxFiles && options.maxFiles > 0 ? options.maxFiles : Infinity;
 
   getDb().prepare("DELETE FROM photos WHERE is_demo = 1").run();
 
@@ -360,11 +389,8 @@ export async function syncDriveFolder(
   let syncedCount = 0;
   let folderCount = 0;
 
-  // Taken before the walk so changes made during a long crawl are not missed
-  const changesToken = useOAuth ? await fetchStartPageToken(accessToken) : null;
-
   async function walk(folderId: string, folderPath: string, depth: number) {
-    if (depth > 8 || syncedCount >= maxFiles) return;
+    if (syncedCount >= maxFiles) return;
     folderCount++;
     syncProgress.folderCount = folderCount;
     syncProgress.currentFolder = folderPath;
@@ -387,7 +413,7 @@ export async function syncDriveFolder(
     try {
       for (const item of media) {
         if (syncedCount >= maxFiles) break;
-        upsertPhoto(driveItemToPhoto(item, folderId, folderPath));
+        importDriveItem(item, folderId, folderPath, false);
         syncedCount++;
         syncProgress.syncedCount = syncedCount;
       }
@@ -404,6 +430,8 @@ export async function syncDriveFolder(
   }
 
   try {
+    // Taken before the walk so changes made during a long crawl are not missed.
+    const changesToken = useOAuth ? await fetchStartPageToken(accessToken) : null;
     await walk(targetRoot, "NAS_ZALOHA", 0);
     reconcileLivePhotos();
     setSetting("last_sync_at", new Date().toISOString());
@@ -437,11 +465,13 @@ export async function getDriveThumbnail(
   driveFileId: string,
   size = 480
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
-  const key = `${driveFileId}:${size}`;
+  const revision = getDb().prepare("SELECT content_revision FROM photos WHERE drive_file_id=?").get(driveFileId)?.content_revision;
+  const suffix = revision ? `_${String(revision).replace(/[^a-zA-Z0-9]/g, "")}` : "";
+  const key = `${driveFileId}${suffix}:${size}`;
   const existing = inFlightThumbs.get(key);
   if (existing) return existing;
 
-  const promise = fetchDriveThumbnailInternal(driveFileId, size).finally(() => {
+  const promise = fetchDriveThumbnailInternal(driveFileId, size, suffix).finally(() => {
     inFlightThumbs.delete(key);
   });
   inFlightThumbs.set(key, promise);
@@ -450,10 +480,11 @@ export async function getDriveThumbnail(
 
 async function fetchDriveThumbnailInternal(
   driveFileId: string,
-  size = 480
+  size: number,
+  suffix: string
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   const cacheDir = getThumbCacheDir();
-  const cacheFile = size === 480 ? `${driveFileId}.jpg` : `${driveFileId}_s${size}.jpg`;
+  const cacheFile = `${driveFileId}${suffix}${size === 480 ? "" : `_s${size}`}.jpg`;
   const cachePath = path.join(cacheDir, cacheFile);
 
   if (fs.existsSync(cachePath)) {
