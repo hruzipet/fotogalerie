@@ -8,7 +8,7 @@ import JSZip from "jszip";
 import sharp from "sharp";
 import {
   addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
-  getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags,
+  getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags, upsertPhoto,
 } from "../src/lib/db";
 import { hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
@@ -122,6 +122,23 @@ test("Gemini settings verify model access, never return the key and require expl
   assert.equal((await send("remove")).status, 200);
   assert.equal(geminiStatus().hasKey, false);
   assert.equal((await send("enable")).status, 409);
+});
+
+test("timeline jumps continue across months and years without changing exact filters", async () => {
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  for (const period of ["2024-12", "2025-01", "2025-02"]) {
+    upsertPhoto({ ...template, id: period, driveFileId: period, folderId: "dates", takenAt: `${period}-15T12:00:00Z` });
+  }
+  async function list(query: string) {
+    const response = await listPhotos(new NextRequest(`https://example.invalid/api/photos?folderId=dates&meta=0&${query}`));
+    const data = await response.json();
+    return [data.totalCount, ...data.photos.map((p: { id: string }) => p.id)];
+  }
+  assert.deepEqual(await list("startMonth=2025-01&limit=1"), [2, "2025-01"]);
+  assert.deepEqual(await list("startMonth=2025-01&limit=1&offset=1"), [2, "2024-12"]);
+  assert.deepEqual(await list("startMonth=2025-01&sort=oldest"), [2, "2025-01", "2025-02"]);
+  assert.deepEqual(await list("year=2025&month=01"), [1, "2025-01"]);
 });
 
 test("ZIP keeps all 101 files, including duplicate names", async () => {

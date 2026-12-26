@@ -190,6 +190,7 @@ export function GalleryApp() {
   const [yearFilter, setYearFilter] = useState<string>("");
   const [monthFilter, setMonthFilter] = useState<string>("");
   const [visibleMonth, setVisibleMonth] = useState("");
+  const [startMonth, setStartMonth] = useState("");
   const timeline = React.useRef<HTMLDivElement>(null);
   const header = React.useRef<HTMLElement>(null);
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "largest">(
@@ -256,6 +257,7 @@ export function GalleryApp() {
   const searchTimeline = (query: string) => {
     setLightboxState(null);
     setTab("timeline");
+    setStartMonth("");
     setYearFilter("");
     setMonthFilter("");
     setMediaFilter("all");
@@ -282,8 +284,12 @@ export function GalleryApp() {
     if (search.trim()) params.set("q", search.trim());
     if (placeSearch) params.set("place", "1");
     if (mediaFilter !== "all") params.set("type", mediaFilter);
-    if (yearFilter) params.set("year", yearFilter);
-    if (monthFilter) params.set("month", monthFilter);
+    if (tab === "timeline" && startMonth) {
+      params.set("startMonth", startMonth);
+    } else {
+      if (yearFilter) params.set("year", yearFilter);
+      if (monthFilter) params.set("month", monthFilter);
+    }
     if (sortBy !== "newest") params.set("sort", sortBy);
     if (tab === "folders" && activeFolderId) {
       params.set("folderId", activeFolderId);
@@ -375,6 +381,7 @@ export function GalleryApp() {
     mediaFilter,
     yearFilter,
     monthFilter,
+    startMonth,
     sortBy,
   ]);
 
@@ -461,7 +468,11 @@ export function GalleryApp() {
   }, [photos, phoneView]);
 
   useEffect(() => {
-    if (!phoneView || tab !== "timeline" || !timeline.current) return;
+    if (tab !== "timeline") setStartMonth("");
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== "timeline" || !timeline.current) return;
     const sections = timeline.current.querySelectorAll<HTMLElement>("[data-month]");
     if (!sections.length) {
       setVisibleMonth("");
@@ -469,12 +480,15 @@ export function GalleryApp() {
     }
     let current = -1;
     const trackMonth = () => {
-      const edge = header.current?.getBoundingClientRect().bottom ?? 0;
+      const top = header.current?.getBoundingClientRect().bottom ?? 0;
+      const atEnd = nextOffset === null && window.scrollY > 0 &&
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      const edge = atEnd ? window.innerHeight : top + Math.min(160, Math.max(0, window.innerHeight - top) / 3);
       let index = 0;
       let end = sections.length;
       while (index + 1 < end) {
         const mid = Math.floor((index + end) / 2);
-        if (sections[mid].getBoundingClientRect().top < edge) index = mid;
+        if (sections[mid].getBoundingClientRect().top <= edge) index = mid;
         else end = mid;
       }
       if (current === index) return;
@@ -488,13 +502,16 @@ export function GalleryApp() {
       window.removeEventListener("scroll", trackMonth);
       window.removeEventListener("resize", trackMonth);
     };
-  }, [phoneView, tab, groupedByMonth, density, toolsOpen, hideOnThisDay]);
+  }, [phoneView, tab, groupedByMonth, density, toolsOpen, hideOnThisDay, nextOffset]);
 
-  const shownYear = yearFilter || visibleMonth.slice(0, 4) || years[0] || "";
-  const shownMonth = monthFilter || visibleMonth.slice(5, 7);
+  const shownYear = visibleMonth.slice(0, 4) || startMonth.slice(0, 4) || yearFilter || years[0] || "";
+  const shownMonth = visibleMonth.slice(5, 7) || startMonth.slice(5, 7) || monthFilter;
+  const monthName = MONTHS_CS.find(([m]) => m === shownMonth)?.[1];
   const choosePeriod = (year: string, month: string) => {
-    setYearFilter(year);
-    setMonthFilter(month);
+    setYearFilter("");
+    setMonthFilter("");
+    if (sortBy === "largest") setSortBy("newest");
+    setStartMonth(year ? `${year}-${month || (sortBy === "oldest" ? "01" : "12")}` : "");
     setToolsOpen(false);
     window.scrollTo(0, 0);
   };
@@ -755,25 +772,25 @@ export function GalleryApp() {
         )}
         {phoneView && tab === "timeline" && years.length > 0 && (
           <div className="flex items-center gap-1 px-3 pb-2" data-period={`${shownYear}-${shownMonth}`}>
-            <label className={`relative flex h-11 items-center gap-1 rounded-full px-3 font-semibold focus-within:ring-2 ${monthFilter ? "bg-blue-500/30" : "bg-white/10"}`}>
-              {MONTHS_CS.find(([m]) => m === shownMonth)?.[1] ?? "Month"}
+            <label className="relative flex h-11 items-center gap-1 rounded-full bg-white/10 px-3 font-semibold focus-within:ring-2">
+              {monthName ?? "Month"}
               <ChevronDown size={15} />
-              <select aria-label="Month" value={monthFilter} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              <select aria-label="Month" value={shownMonth} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 onChange={e => choosePeriod(shownYear, e.target.value)}>
                 <option value="">All months</option>
                 {MONTHS_CS.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
               </select>
             </label>
-            <label className={`relative flex h-11 items-center gap-1 rounded-full px-3 font-semibold focus-within:ring-2 ${yearFilter ? "bg-blue-500/30" : "bg-white/10"}`}>
+            <label className="relative flex h-11 items-center gap-1 rounded-full bg-white/10 px-3 font-semibold focus-within:ring-2">
               {shownYear}
               <ChevronDown size={15} />
-              <select aria-label="Year" value={yearFilter} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              <select aria-label="Year" value={shownYear} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 onChange={e => choosePeriod(e.target.value, "")}>
                 <option value="">All years</option>
                 {years.map(y => <option key={y} value={y}>{y}</option>)}
               </select>
             </label>
-            {yearFilter && (
+            {(startMonth || yearFilter) && (
               <button className="ml-auto h-11 px-3 font-medium text-blue-400" onClick={() => choosePeriod("", "")}>All</button>
             )}
           </div>
@@ -786,7 +803,7 @@ export function GalleryApp() {
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-tight text-white sm:text-base">
-                Rodinná Fotogalerie
+                {tab === "timeline" && monthName ? `${monthName} ${shownYear}` : "Rodinná Fotogalerie"}
               </h1>
               <p className="text-[11px] text-zinc-400">
                 {stats?.demoMode ? "Ukázkový režim • " : "Google Drive • "}
@@ -968,9 +985,10 @@ export function GalleryApp() {
 
               <select
                 value={sortBy}
-                onChange={(e) =>
-                  setSortBy(e.target.value as "newest" | "oldest" | "largest")
-                }
+                onChange={(e) => {
+                  setStartMonth("");
+                  setSortBy(e.target.value as "newest" | "oldest" | "largest");
+                }}
                 className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
               >
                 <option value="newest">Nejnovější</option>
@@ -1437,6 +1455,7 @@ export function GalleryApp() {
                     className="min-h-11 flex-1 rounded-full text-sm font-semibold aria-pressed:bg-white/20"
                     onClick={() => {
                       setPhoneView(label === "iPhone");
+                      setStartMonth("");
                       setToolsOpen(false);
                       try {
                         localStorage.setItem("fg_view", label.toLowerCase());

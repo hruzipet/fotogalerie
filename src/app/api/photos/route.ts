@@ -28,6 +28,10 @@ export async function GET(req: NextRequest) {
   const lngParam = sp.get("lng");
   const hasGps = sp.get("hasGps") === "1";
   const year = sp.get("year") || undefined;
+  const startMonth = sp.get("startMonth") || undefined;
+  if (startMonth && !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(startMonth)) {
+    return NextResponse.json({ error: "Expected YYYY-MM" }, { status: 400 });
+  }
   const search = sp.get("q") || undefined;
   const placeOnly = sp.get("place") === "1";
   if (search && (search.length > 200 || search.trim().split(/\s+/).length > 20)) {
@@ -59,6 +63,7 @@ export async function GET(req: NextRequest) {
     radiusDeg,
     mediaType,
     year,
+    startMonth,
     month: sp.get("month") || undefined,
     sort,
     search: placeOnly ? undefined : search,

@@ -81,8 +81,10 @@ Choose **Settings → Appearance → iPhone → View library** for a compact
 edge-to-edge grid and floating mobile navigation. Tap the magnifying glass
 to change grid density or access search, filters and memories. Switch back
 to **Classic** in the same section. Appearance is saved per browser.
-The fixed timeline header tracks the visible month and year. Tap either
-to filter the library. Selecting a year clears the month; **All** clears both.
+The fixed timeline header follows the visible month and year. In iPhone mode
+tap either value to jump to that period, then keep scrolling across month and
+year boundaries. **All** returns to the beginning. Classic date filters
+still restrict results to the selected period.
 
 Add the gallery to the Home Screen in Safari. To import, share selected items
 from Apple Photos to the Google Drive app and choose a folder under the configured

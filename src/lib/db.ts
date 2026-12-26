@@ -329,6 +329,7 @@ export interface PhotoQueryOptions {
   mediaType?: "all" | "image" | "video";
   year?: string;
   month?: string;
+  startMonth?: string;
   sort?: "newest" | "oldest" | "largest";
   search?: string;
   limit?: number;
@@ -403,6 +404,14 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
   if (opts.month) {
     conditions.push("substr(p.taken_at, 6, 2) = ?");
     params.push(opts.month.padStart(2, "0"));
+  }
+  if (opts.startMonth) {
+    const ascending = opts.sort === "oldest";
+    conditions.push(ascending ? "p.taken_at >= ?" : "p.taken_at < ?");
+    // ISO timestamps for the selected month sort before the next month prefix.
+    const [year, month] = opts.startMonth.split("-").map(Number);
+    const nextMonth = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+    params.push(ascending ? opts.startMonth : nextMonth);
   }
   if (opts.onThisDay) {
     const now = new Date();
