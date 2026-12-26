@@ -10,7 +10,7 @@ import {
   addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
   getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags, upsertPhoto,
 } from "../src/lib/db";
-import { hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
+import { getDriveThumbnail, hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
 import { buildZipResponse } from "../src/lib/media";
 import { NextRequest } from "next/server";
@@ -62,6 +62,7 @@ test("incremental import, private local search and revision-aware pilot", async 
   assert.equal(saveAiEmbeddings("clip", [{ id: "drv_one", embedding: Array(512).fill(0) }]), 0);
   assert.equal(getPendingAiPhotos().totalIndexed, 0);
   assert.equal(getPendingAiPhotos().photos.length, 0);
+  assert.equal(getPendingAiPhotos().totalDeferred, 1);
   updatePhotoTags("drv_one", ["Příroda"]);
   assert.equal(queryPhotos({ search: "priroda REKA" }).length, 1);
   await listPhotos(new NextRequest("https://example.invalid/api/photos?q=notfound"));
@@ -122,6 +123,29 @@ test("Gemini settings verify model access, never return the key and require expl
   assert.equal((await send("remove")).status, 200);
   assert.equal(geminiStatus().hasKey, false);
   assert.equal((await send("enable")).status, 409);
+});
+
+test("missing Drive preview is rebuilt from the JPEG and cached without EXIF", async t => {
+  const original = await sharp({ create: { width: 800, height: 400, channels: 3, background: "blue" } })
+    .jpeg().withMetadata().toBuffer();
+  let downloads = 0;
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  upsertPhoto({ ...template, id: "preview", driveFileId: "preview", sizeBytes: original.length });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("thumbnailLink")) return Response.json({});
+    if (url.includes("alt=media")) {
+      downloads++;
+      return new Response(new Uint8Array(original), { headers: { "Content-Type": "image/jpeg" } });
+    }
+    throw new Error("Unexpected network request");
+  });
+  const thumb = await getDriveThumbnail("preview");
+  assert.ok(thumb);
+  const meta = await sharp(thumb.buffer).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.exif], [480, 240, undefined]);
+  assert.deepEqual(await getDriveThumbnail("preview"), thumb);
+  assert.equal(downloads, 1);
 });
 
 test("timeline jumps continue across months and years without changing exact filters", async () => {

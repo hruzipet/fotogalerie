@@ -618,6 +618,7 @@ export function getGpsClusters(): GpsCluster[] {
 export function getPendingAiPhotos(limit = 64): {
   photos: { id: string; name: string }[];
   totalPending: number;
+  totalDeferred: number;
   totalIndexed: number;
   totalImages: number;
 } {
@@ -626,6 +627,7 @@ export function getPendingAiPhotos(limit = 64): {
     .prepare(`
       SELECT
         COUNT(*) AS total_images,
+        COUNT(*) FILTER (WHERE clip_retry_at > unixepoch()) AS total_deferred,
         SUM(CASE WHEN ai_embedding IS NOT NULL AND clip_retry_at IS NULL THEN 1 ELSE 0 END) AS total_indexed,
         SUM(CASE WHEN ai_embedding IS NULL OR clip_retry_at IS NOT NULL THEN 1 ELSE 0 END) AS total_pending
       FROM photos
@@ -635,6 +637,7 @@ export function getPendingAiPhotos(limit = 64): {
     total_images: number;
     total_indexed: number;
     total_pending: number;
+    total_deferred: number;
   };
 
   const photos = db
@@ -651,6 +654,7 @@ export function getPendingAiPhotos(limit = 64): {
   return {
     photos,
     totalPending: Number(counts?.total_pending ?? 0),
+    totalDeferred: Number(counts.total_deferred),
     totalIndexed: Number(counts?.total_indexed ?? 0),
     totalImages: Number(counts?.total_images ?? 0),
   };

@@ -38,7 +38,9 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   30 seconds after startup and every 10 minutes thereafter. It
   queues new images and known content changes, not videos or historical crawls.
   Existing files without a revision establish one on their first update. A size
-  change can be detected even before that. Failed CLIP thumbnails retry after 24h.
+  change can be detected even before that. If Drive lacks a preview, the gallery
+  can build a 480px thumbnail from a JPEG up to 10 MiB and 32 MP. Unreadable
+  thumbnails remain pending; rerun the local CLIP indexer after 24 hours.
 - Gemini is off by default. For web configuration, provision a Kubernetes
   Secret named `gallery-gemini-settings` containing `GEMINI_SETTINGS_KEY`
   (32 random bytes as 64 lowercase hex digits) and a separate high-entropy

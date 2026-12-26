@@ -255,6 +255,7 @@ export function GalleryApp() {
     gemini: GeminiStatus;
     totalIndexed: number;
     totalPending: number;
+    totalDeferred: number;
     totalImages: number;
   } | null>(null);
   const [zipLoading, setZipLoading] = useState(false);
@@ -440,6 +441,7 @@ export function GalleryApp() {
             gemini: data.gemini,
             totalIndexed: Number(data.totalIndexed ?? 0),
             totalPending: Number(data.totalPending ?? 0),
+            totalDeferred: Number(data.totalDeferred ?? 0),
             totalImages: Number(data.totalImages ?? 0),
           });
         }
@@ -1584,7 +1586,7 @@ export function GalleryApp() {
                 </div>
                 {aiStats && aiStats.totalImages > 0 && (
                   <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
-                    {Math.round(
+                    {Math.floor(
                       (aiStats.totalIndexed / aiStats.totalImages) * 100
                     )}{" "}
                     %
@@ -1601,12 +1603,7 @@ export function GalleryApp() {
                     <div
                       className="h-full rounded-full bg-amber-500 transition-all duration-500"
                       style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (aiStats.totalIndexed / aiStats.totalImages) * 100
-                          )
-                        )}%`,
+                        width: `${(aiStats.totalIndexed / aiStats.totalImages) * 100}%`,
                       }}
                     />
                   </div>
@@ -1624,6 +1621,11 @@ export function GalleryApp() {
                       </strong>
                     </span>
                   </div>
+                  {aiStats.totalDeferred > 0 && (
+                    <p className="text-xs text-amber-300">
+                      {aiStats.totalDeferred} pending previews unavailable. Run CLIP again after 24 hours.
+                    </p>
+                  )}
                 </div>
               )}
 

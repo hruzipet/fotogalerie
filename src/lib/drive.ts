@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import {
   archiveMonth,
   getDataDir,
@@ -510,13 +511,25 @@ async function fetchDriveThumbnailInternal(
 
     if (!metaRes.ok) return null;
     const meta = (await metaRes.json()) as { thumbnailLink?: string };
-    if (!meta.thumbnailLink) return null;
-
-    const thumbUrl = meta.thumbnailLink.replace(/=s\d+$/, `=s${size}`);
-    const imgRes = await fetch(thumbUrl, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!imgRes.ok) return null;
+    const imgRes = meta.thumbnailLink
+      ? await fetch(meta.thumbnailLink.replace(/=s\d+$/, `=s${size}`), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+      : null;
+    if (!imgRes?.ok) {
+      if (size !== 480 || (imgRes && imgRes.status !== 404)) return null;
+      const jpeg = getDb().prepare(`
+        SELECT 1 FROM photos WHERE drive_file_id=? AND mime_type='image/jpeg'
+        AND size_bytes BETWEEN 1 AND 10485760
+      `).get(driveFileId);
+      if (!jpeg) return null;
+      const original = await fetchDriveFileStream(driveFileId);
+      if (!original.ok) return null;
+      const buffer = await sharp(Buffer.from(await original.arrayBuffer()), { limitInputPixels: 32000000 })
+        .rotate().resize(size, size, { fit: "inside", withoutEnlargement: true }).jpeg().toBuffer();
+      fs.writeFileSync(cachePath, buffer);
+      return { buffer, contentType: "image/jpeg" };
+    }
 
     const arrayBuf = await imgRes.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);

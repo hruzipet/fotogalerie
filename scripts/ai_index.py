@@ -120,6 +120,9 @@ def main():
         total_images = data.get("totalImages", 0)
 
         if not pending:
+            if total_pending:
+                print(f"CLIP: {total_indexed}/{total_images}. Deferred: {total_pending}. Retry after 24 hours.")
+                return
             print(f"✅ Hotovo! Všech {total_indexed}/{total_images} fotek je zaindexováno.")
             break
 
@@ -160,7 +163,7 @@ def main():
                     }
                 )
 
-        # Mark unreadable/missing thumbnails with zero vector so they don't loop forever
+        # A zero vector requests a retry instead of recording a successful embedding.
         for pid in skipped:
             payload_items.append(
                 {
@@ -184,7 +187,7 @@ def main():
         speed = total_done_session / elapsed
         eta_min = (total_pending / speed) / 60 if speed > 0 else 0
         print(
-            f"📦 Zpracováno: {total_indexed + len(pending)}/{total_images} "
+            f"📦 Zpracováno: {total_indexed + len(valid)}/{total_images} "
             f"| Rychlost: {speed:.1f} fotek/s | Zbývá: ~{eta_min:.1f} min"
         )
 
