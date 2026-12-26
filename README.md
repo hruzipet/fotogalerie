@@ -71,6 +71,10 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   and moving its WAL/SHM files aside first. Verify `PRAGMA integrity_check` before
   restarting. Snapshots do not include the originals on Drive.
 
+Photo grids automatically load more items as you scroll on desktop and mobile.
+Changing a filter starts a new result list. If a batch fails, retry it at the
+bottom of the grid without losing the photos already loaded.
+
 ## iPhone
 
 Choose **Settings → Appearance → iPhone → View library** for a compact

@@ -161,13 +161,8 @@ export function GalleryApp() {
   const [years, setYears] = useState<string[]>([]);
   const [monthSummaries, setMonthSummaries] = useState<MonthSummary[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [mobile, setMobile] = useState(false);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
   const nextBatch = React.useRef<HTMLDivElement>(null);
-  const loadedQuery = React.useRef("");
-  const loadedPage = React.useRef(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
-  const [colsPerRow, setColsPerRow] = useState(6);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
@@ -225,31 +220,8 @@ export function GalleryApp() {
       if (localStorage.getItem("fg_hide_on_this_day") === "1") {
         setHideOnThisDay(true);
       }
-      const savedRows = Number(localStorage.getItem("fg_rows_per_page"));
-      if (savedRows > 0) setRowsPerPage(savedRows);
     } catch {}
-    const updateCols = () => {
-      const w = window.innerWidth;
-      setMobile(w < 640);
-      if (w < 640) setColsPerRow(3);
-      else if (w < 768) setColsPerRow(4);
-      else if (w < 1024) setColsPerRow(5);
-      else if (w < 1280) setColsPerRow(6);
-      else if (w < 1536) setColsPerRow(8);
-      else setColsPerRow(10);
-    };
-    updateCols();
-    window.addEventListener("resize", updateCols);
-    return () => window.removeEventListener("resize", updateCols);
   }, []);
-
-  const changeRowsPerPage = (rows: number) => {
-    setRowsPerPage(rows);
-    setPage(1);
-    try {
-      localStorage.setItem("fg_rows_per_page", String(rows));
-    } catch {}
-  };
 
   const toggleHideOnThisDay = () => {
     setHideOnThisDay((prev) => {
@@ -289,47 +261,24 @@ export function GalleryApp() {
     setMediaFilter("all");
     setPlaceSearch(false);
     setSearch(query);
-    setPage(1);
     window.scrollTo({ top: 0 });
   };
 
-  const pageSize = rowsPerPage * colsPerRow;
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-
   const abortRef = React.useRef<AbortController | null>(null);
-
-  // Reset to page 1 when filters change
-  useEffect(() => {
-    setPage(1);
-  }, [
-    tab,
-    search,
-    placeSearch,
-    activeFolderId,
-    activeAlbumId,
-    curatedFilter,
-    mapLocation,
-    mediaFilter,
-    yearFilter,
-    monthFilter,
-    sortBy,
-    pageSize,
-    mobile,
-  ]);
-
   const metaLoadedRef = React.useRef(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (offset = 0) => {
+    const append = offset > 0;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
     setLoadError("");
     const params = new URLSearchParams();
-    params.set("limit", String(pageSize));
-    params.set("offset", String((page - 1) * pageSize));
+    params.set("limit", "60");
+    params.set("offset", String(offset));
     if (metaLoadedRef.current && tab !== "settings") params.set("meta", "0");
-    if (tab === "folders") params.set("folders", "1");
+    if (tab === "folders" && !append) params.set("folders", "1");
     if (search.trim()) params.set("q", search.trim());
     if (placeSearch) params.set("place", "1");
     if (mediaFilter !== "all") params.set("type", mediaFilter);
@@ -353,14 +302,9 @@ export function GalleryApp() {
       }
     }
 
-    const filters = new URLSearchParams(params);
-    filters.delete("offset");
-    filters.delete("meta");
-    const queryKey = `${tab}:${filters}`;
-    const append = mobile && tab === "timeline" && page > 1 && loadedQuery.current === queryKey;
     setLoading(true);
     if (!append) {
-      loadedPage.current = 0;
+      setNextOffset(null);
       setPhotos([]);
     }
     try {
@@ -373,13 +317,12 @@ export function GalleryApp() {
 
       if (!pRes.ok) {
         setLoadError(`Unable to load photos (${pRes.status}).`);
-        setPhotos([]);
-        setTotalCount(0);
+        return;
       } else {
         const pData = await pRes.json();
         if (controller.signal.aborted) return;
-        loadedQuery.current = queryKey;
-        loadedPage.current = page;
+        const end = offset + pData.photos.length;
+        setNextOffset(end > offset && end < pData.totalCount ? end : null);
         setPhotos(prev => {
           if (!append) return pData.photos;
           const seen = new Set(prev.map(p => p.id));
@@ -390,22 +333,22 @@ export function GalleryApp() {
         if (pData.folders) setFolders(pData.folders);
         if (pData.stats) setStats(pData.stats);
         if (pData.years) setYears(pData.years);
-        setMonthSummaries(pData.monthSummaries || []);
-        setGpsClusters(pData.clusters || []);
+        if (!append) {
+          setMonthSummaries(pData.monthSummaries || []);
+          setGpsClusters(pData.clusters || []);
+        }
         if (pData.onThisDayPhotos) setOnThisDayPhotos(pData.onThisDayPhotos);
         if (pData.stats?.rootFolderId && !rootFolderInput) {
           setRootFolderInput(pData.stats.rootFolderId);
         }
       }
-      setLoading(false);
-
-      if (!metaLoadedRef.current || tab === "albums") {
-        metaLoadedRef.current = true;
+      if (!append && (!metaLoadedRef.current || tab === "albums")) {
         const [aRes, sRes] = await Promise.all([
           fetch("/api/albums", { signal: controller.signal }),
           fetch("/api/share", { signal: controller.signal }),
         ]);
         if (!controller.signal.aborted) {
+          metaLoadedRef.current = true;
           if (aRes.ok) {
             const aData = await aRes.json();
             setAlbums(aData.albums || []);
@@ -416,10 +359,10 @@ export function GalleryApp() {
           }
         }
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setLoadError("Unable to load gallery data.");
-      setLoading(false);
+    } catch {
+      if (!controller.signal.aborted) setLoadError("Unable to load gallery data.");
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [
     tab,
@@ -433,31 +376,40 @@ export function GalleryApp() {
     yearFilter,
     monthFilter,
     sortBy,
-    page,
-    pageSize,
-    mobile,
   ]);
 
   useEffect(() => {
+    setNextOffset(null);
     const delay = search.trim() ? 150 : 0;
     const t = setTimeout(() => {
       loadData();
     }, delay);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      abortRef.current?.abort();
+    };
   }, [loadData, search]);
+
+  const showingPhotos = tab === "timeline" || tab === "curated" ||
+    (tab === "folders" && !!activeFolderId) || (tab === "albums" && !!activeAlbumId);
 
   useEffect(() => {
     const target = nextBatch.current;
-    if (!target || loading || loadError || !mobile || tab !== "timeline" || page !== loadedPage.current || page >= totalPages || lightboxState) return;
+    if (!target || loading || loadError || nextOffset === null || lightboxState || !showingPhotos) return;
+    let active = true;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
+      if (active && entry.isIntersecting) {
+        active = false;
         observer.disconnect();
-        setPage(page + 1);
+        void loadData(nextOffset);
       }
-    }, { rootMargin: "400px" });
+    }, { rootMargin: "0px 0px 600px" });
     observer.observe(target);
-    return () => observer.disconnect();
-  }, [loading, loadError, mobile, tab, page, totalPages, lightboxState, photos]);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [loading, loadError, nextOffset, lightboxState, showingPhotos, loadData]);
 
   useEffect(() => {
     if (tab !== "settings") return;
@@ -543,7 +495,6 @@ export function GalleryApp() {
   const choosePeriod = (year: string, month: string) => {
     setYearFilter(year);
     setMonthFilter(month);
-    setPage(1);
     setToolsOpen(false);
     window.scrollTo(0, 0);
   };
@@ -949,7 +900,7 @@ export function GalleryApp() {
 
       {/* Main Content */}
       <main className="w-full px-1.5 py-2.5 sm:px-6 sm:py-6 lg:px-8">
-        {loadError && <p role="alert" className="p-3 text-rose-300">{loadError}</p>}
+        {loadError && nextOffset === null && <p role="alert" className="p-3 text-rose-300">{loadError}</p>}
         {phoneView && tab !== "settings" && toolsOpen && (
           <div className="mx-3 mb-3 flex items-center justify-between text-sm">
             <span className="flex items-center gap-2"><SlidersHorizontal size={16} /> Grid</span>
@@ -1025,18 +976,6 @@ export function GalleryApp() {
                 <option value="newest">Nejnovější</option>
                 <option value="oldest">Nejstarší</option>
                 <option value="largest">Největší</option>
-              </select>
-
-              <select
-                value={rowsPerPage}
-                onChange={(e) => changeRowsPerPage(Number(e.target.value))}
-                className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-amber-500 focus:outline-none"
-                title="Počet řádků na stránku"
-              >
-                <option value={5}>5 řádků</option>
-                <option value={10}>10 řádků</option>
-                <option value={20}>20 řádků</option>
-                <option value={50}>50 řádků</option>
               </select>
 
               {onThisDayPhotos.length > 0 && tab === "timeline" && hideOnThisDay && (
@@ -1230,11 +1169,6 @@ export function GalleryApp() {
                 </section>
               ))
             )}
-            {mobile && page < totalPages && (
-              <div ref={nextBatch} className="py-4 text-center text-sm text-zinc-400">
-                {loading ? "Loading…" : `${photos.length} / ${totalCount}`}
-              </div>
-            )}
           </div>
         )}
 
@@ -1249,7 +1183,7 @@ export function GalleryApp() {
                 >
                   ← Zpět na všechny složky
                 </button>
-                {loading ? (
+                {loading && photos.length === 0 ? (
                   <div className="py-16 text-center text-sm text-zinc-500">
                     Načítám složku…
                   </div>
@@ -1303,7 +1237,7 @@ export function GalleryApp() {
                 >
                   ← Zpět na alba
                 </button>
-                {loading ? (
+                {loading && photos.length === 0 ? (
                   <div className="py-16 text-center text-sm text-zinc-500">
                     Načítám album…
                   </div>
@@ -1482,7 +1416,7 @@ export function GalleryApp() {
                 }}
               />
             )}
-            {loading ? (
+            {loading && photos.length === 0 ? (
               <div className="py-12 text-center text-sm text-zinc-500">
                 Načítám fotky…
               </div>
@@ -1660,42 +1594,14 @@ export function GalleryApp() {
             </section>
           </div>
         )}
-        {/* Pagination Bar */}
-        {tab !== "settings" &&
-          !(mobile && tab === "timeline") &&
-          !(tab === "folders" && !activeFolderId) &&
-          !(tab === "albums" && !activeAlbumId) &&
-          totalCount > 0 && (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-xs">
-            <div className="text-zinc-400">
-              Stránka <span className="font-semibold text-white">{page}</span> z{" "}
-              <span className="font-semibold text-white">{totalPages}</span>{" "}
-              <span className="hidden sm:inline">
-                ({totalCount.toLocaleString("cs-CZ")} položek)
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setPage((p) => Math.max(1, p - 1));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                disabled={page <= 1}
-                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
-              >
-                ← Předchozí
-              </button>
-              <button
-                onClick={() => {
-                  setPage((p) => Math.min(totalPages, p + 1));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                disabled={page >= totalPages}
-                className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
-              >
-                Další →
-              </button>
-            </div>
+        {showingPhotos && nextOffset !== null && (
+          <div ref={nextBatch} role="status" className="py-4 text-center text-sm text-zinc-400">
+            {loadError ? (
+              <>
+                {loadError}
+                <button className="ml-2 text-blue-400" onClick={() => loadData(nextOffset)}>Retry</button>
+              </>
+            ) : loading ? "Loading…" : null}
           </div>
         )}
 
