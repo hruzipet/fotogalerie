@@ -20,6 +20,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { Photo, PhotoComment } from "@/lib/types";
+import { LivePhotoIcon } from "./LivePhotoIcon";
 
 interface LightboxProps {
   photos: Photo[];
@@ -246,14 +247,15 @@ export function Lightbox({
                     setZoomed(false);
                     setLivePlaying(v => !v);
                   }}
-                  className={`flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${
+                  className={`grid size-10 shrink-0 place-items-center rounded-full transition ${
                     livePlaying
                       ? "bg-amber-500 text-zinc-950"
                       : "bg-white/10 text-amber-300 hover:bg-white/20"
                   }`}
-                  title="Přehrát Live Photo"
+                  title={livePlaying ? "Stop Live Photo" : "Play Live Photo"}
+                  aria-label={livePlaying ? "Stop Live Photo" : "Play Live Photo"}
                 >
-                  <span>LIVE</span>
+                  <LivePhotoIcon className="size-5" />
                 </button>
               )}
 

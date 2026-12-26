@@ -98,7 +98,7 @@ cannot automatically read the iOS photo library. For supported images under 32 M
 open Details, prepare the original and use the system share sheet to save it.
 
 Grid previews stay still. Opening a Live Photo plays its muted motion once in
-the full-window viewer; tap LIVE to replay. The viewer fits the complete frame
+the full-window viewer; tap the concentric rings icon to replay. The viewer fits the complete frame
 without cropping. Pairing requires a unique image and MOV with the same stem
 in one folder, MOV size up to 15 MiB, and dates within 72 hours. For archived
 JPEG/HEIC/HEIF images, uploads within 24 hours also qualify when the MOV has

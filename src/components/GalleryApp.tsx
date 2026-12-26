@@ -38,6 +38,7 @@ import type {
 } from "@/lib/types";
 import type { GpsCluster, MonthSummary } from "@/lib/db";
 import { Lightbox } from "./Lightbox";
+import { LivePhotoIcon } from "./LivePhotoIcon";
 import { GeminiSettings, type GeminiStatus } from "./GeminiSettings";
 
 const PhotoMap = dynamic(
@@ -48,6 +49,7 @@ const PhotoMap = dynamic(
 type Tab = "timeline" | "folders" | "albums" | "curated" | "settings";
 
 const MOBILE_COLUMNS = [1, 2, 3, 4, 5, 6];
+const liveBadge = <LivePhotoIcon className="pointer-events-none absolute right-1 top-1 size-3.5 text-white drop-shadow-[0_0_1px_black]" />;
 
 const MONTHS_CS = [
   ["01", "Leden"],
@@ -111,11 +113,7 @@ function PhotoCard({
         </div>
       )}
 
-      {!isVideo && photo.liveVideoId && (
-        <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">
-          LIVE
-        </span>
-      )}
+      {!isVideo && photo.liveVideoId && liveBadge}
 
       {compact ? (
         photo.isFavorite && !selectMode && <Heart className="absolute bottom-1.5 left-1.5 size-3.5 fill-white text-white drop-shadow-md" />
@@ -1182,7 +1180,7 @@ export function GalleryApp() {
                         alt={p.name}
                         className="h-full w-full object-cover transition group-hover:scale-105"
                       />
-                      {p.liveVideoId && <span className="absolute top-1 right-1 rounded-full bg-black/60 px-2 text-[10px] font-semibold text-white">LIVE</span>}
+                      {p.liveVideoId && liveBadge}
                       {p.mimeType.startsWith("video/") && <CirclePlay aria-label="Video" className="absolute bottom-1 right-1 size-4 text-white drop-shadow-md" />}
                       <span className="absolute bottom-1 left-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         {new Date(p.takenAt).getFullYear()}
