@@ -78,8 +78,10 @@ bottom of the grid without losing the photos already loaded.
 ## iPhone
 
 Choose **Settings → Appearance → iPhone → View library** for a compact
-edge-to-edge grid and floating mobile navigation. Tap the magnifying glass
-to change grid density or access search, filters and memories. Switch back
+edge-to-edge grid and floating mobile navigation. On mobile, choose **Settings →
+Appearance → Photos per row** (1–6, default 3) in either appearance. The iPhone
+header also has a grid shortcut. Desktop density is independent. Tap the
+magnifying glass to access search, filters and memories. Switch back
 to **Classic** in the same section. Appearance is saved per browser.
 The fixed timeline header follows the visible month and year. In iPhone mode
 tap either value to jump to that period, then keep scrolling across month and

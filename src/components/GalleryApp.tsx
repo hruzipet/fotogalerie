@@ -13,6 +13,7 @@ import {
   Film,
   Folder,
   FolderPlus,
+  Grid3X3,
   Heart,
   Image as ImageIcon,
   Link2,
@@ -45,6 +46,8 @@ const PhotoMap = dynamic(
 );
 
 type Tab = "timeline" | "folders" | "albums" | "curated" | "settings";
+
+const MOBILE_COLUMNS = [1, 2, 3, 4, 5, 6];
 
 const MONTHS_CS = [
   ["01", "Leden"],
@@ -150,6 +153,7 @@ export function GalleryApp() {
   const [phoneView, setPhoneView] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [density, setDensity] = useState(3);
+  const [mobileColumns, setMobileColumns] = useState(3);
   const [viewError, setViewError] = useState(false);
   const showTools = !phoneView || toolsOpen;
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -208,6 +212,8 @@ export function GalleryApp() {
   useEffect(() => {
     try {
       setPhoneView(localStorage.getItem("fg_view") === "iphone");
+      const columns = Number(localStorage.getItem("fg_mobile_columns"));
+      if (MOBILE_COLUMNS.includes(columns)) setMobileColumns(columns);
     } catch {
       setViewError(true);
     }
@@ -502,7 +508,7 @@ export function GalleryApp() {
       window.removeEventListener("scroll", trackMonth);
       window.removeEventListener("resize", trackMonth);
     };
-  }, [phoneView, tab, groupedByMonth, density, toolsOpen, hideOnThisDay, nextOffset]);
+  }, [phoneView, tab, groupedByMonth, density, mobileColumns, toolsOpen, hideOnThisDay, nextOffset]);
 
   const shownYear = visibleMonth.slice(0, 4) || startMonth.slice(0, 4) || yearFilter || years[0] || "";
   const shownMonth = visibleMonth.slice(5, 7) || startMonth.slice(5, 7) || monthFilter;
@@ -737,7 +743,26 @@ export function GalleryApp() {
     />
   );
 
-  const gridClass = phoneView ? "phone-grid" : "grid grid-cols-3 gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2";
+  const columnPicker = (
+    <label className="relative flex h-11 items-center justify-center gap-1 rounded-full bg-white/10 px-3 text-sm font-semibold focus-within:ring-2">
+      <Grid3X3 size={17} /> {mobileColumns}
+      <select aria-label="Photos per row" value={mobileColumns}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        onChange={e => {
+          const columns = e.target.value;
+          setMobileColumns(Number(columns));
+          try {
+            localStorage.setItem("fg_mobile_columns", columns);
+            setViewError(false);
+          } catch {
+            setViewError(true);
+          }
+        }}>
+        {MOBILE_COLUMNS.map(n => <option key={n} value={n}>{n} {n === 1 ? "photo" : "photos"} per row</option>)}
+      </select>
+    </label>
+  );
+  const gridClass = phoneView ? "phone-grid" : "photo-grid grid gap-0.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 2xl:grid-cols-10 sm:gap-2";
   const renderPhotoGrid = (items: Photo[]) => (
     <div className={gridClass}>
       {items.map((p, idx) => renderPhotoCard(p, idx, items))}
@@ -745,7 +770,8 @@ export function GalleryApp() {
   );
 
   return (
-    <div className={`min-h-dvh pb-24 sm:pb-8 ${phoneView ? "phone-library" : ""}`} data-density={density}>
+    <div className={`min-h-dvh pb-24 sm:pb-8 ${phoneView ? "phone-library" : ""}`} data-density={density}
+      style={{ "--columns": mobileColumns } as React.CSSProperties}>
       {/* Header */}
       <header ref={header} className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
         {phoneView && (
@@ -755,6 +781,7 @@ export function GalleryApp() {
             </h1>
             {tab !== "settings" && (
               <div className="flex shrink-0 items-center gap-2">
+                <div className="sm:hidden">{columnPicker}</div>
                 <button className="rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold"
                   onClick={() => { setSelectMode(!selectMode); setSelectedIds(new Set()); }}>
                   {selectMode ? "Done" : "Select"}
@@ -919,7 +946,7 @@ export function GalleryApp() {
       <main className="w-full px-1.5 py-2.5 sm:px-6 sm:py-6 lg:px-8">
         {loadError && nextOffset === null && <p role="alert" className="p-3 text-rose-300">{loadError}</p>}
         {phoneView && tab !== "settings" && toolsOpen && (
-          <div className="mx-3 mb-3 flex items-center justify-between text-sm">
+          <div className="mx-3 mb-3 hidden items-center justify-between text-sm sm:flex">
             <span className="flex items-center gap-2"><SlidersHorizontal size={16} /> Grid</span>
             <div role="group" aria-label="Grid density" className="flex rounded-full bg-white/10 p-1">
               {[2, 3, 5].map((columns, i) => (
@@ -1465,6 +1492,10 @@ export function GalleryApp() {
                       }
                     }}>{label}</button>
                 ))}
+              </div>
+              <div className="flex max-w-sm items-center justify-between text-sm sm:hidden">
+                Photos per row
+                {columnPicker}
               </div>
               <p className="text-xs text-zinc-400">
                 {viewError ? "Storage unavailable. This choice applies to this session only." : "Saved on this device only."}
