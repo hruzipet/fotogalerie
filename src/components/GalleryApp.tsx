@@ -453,7 +453,7 @@ export function GalleryApp() {
   const groupedByMonth = useMemo(() => {
     const groups = new Map<string, Photo[]>();
     const format = new Intl.DateTimeFormat("cs-CZ", {
-      month: "long", year: "numeric", timeZone: phoneView ? "UTC" : undefined,
+      month: "long", year: "numeric", timeZone: "UTC",
     });
     for (const p of photos) {
       const d = new Date(p.takenAt);
@@ -465,7 +465,7 @@ export function GalleryApp() {
       groups.get(cap)!.push(p);
     }
     return Array.from(groups.entries());
-  }, [photos, phoneView]);
+  }, [photos]);
 
   useEffect(() => {
     if (tab !== "timeline") setStartMonth("");

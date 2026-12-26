@@ -8,7 +8,7 @@ export interface Photo {
   sizeBytes: number;
   width: number;
   height: number;
-  takenAt: string; // ISO string
+  takenAt: string; // ISO timestamp or YYYY-MM for month-only archive dates
   createdAt: string;
   cameraMake: string | null;
   cameraModel: string | null;

@@ -23,6 +23,11 @@ export function getThumbCacheDir(): string {
 
 let dbInstance: DatabaseSync | null = null;
 
+export function archiveMonth(folderPath: string): string | undefined {
+  const match = /(?:^|\/)((?:19|20)\d{2})\/(0[1-9]|1[0-2])$/.exec(folderPath);
+  return match ? `${match[1]}-${match[2]}` : undefined;
+}
+
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
 
@@ -170,6 +175,21 @@ export function getDb(): DatabaseSync {
     db.exec("UPDATE photos SET clip_retry_at=0 WHERE ai_embedding=zeroblob(2048)");
   }
 
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='archive_month_v1'").get()) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = db.prepare("SELECT id, folder_path FROM photos WHERE taken_at=created_at AND is_demo=0").all();
+      const update = db.prepare("UPDATE photos SET taken_at=? WHERE id=?");
+      for (const row of rows) {
+        const month = archiveMonth(String(row.folder_path));
+        if (month) update.run(month, row.id);
+      }
+      db.exec("INSERT INTO settings (key, value) VALUES ('archive_month_v1', '1'); COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   dbInstance = db;
   const reconcileVer = db
     .prepare("SELECT value FROM settings WHERE key = 'live_reconcile_version'")
@@ -187,7 +207,9 @@ export function reconcileLivePhotos(dbArg?: DatabaseSync): void {
   const db = dbArg || getDb();
   const rows = db
     .prepare(
-      "SELECT id, folder_id, name, mime_type, size_bytes, taken_at, created_at, live_video_id, is_live_companion FROM photos"
+      `SELECT id, folder_id, name, mime_type, size_bytes,
+        CASE WHEN length(taken_at)=7 THEN created_at ELSE taken_at END AS taken_at,
+        created_at, live_video_id, is_live_companion FROM photos`
     )
     .all() as {
     id: string;

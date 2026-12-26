@@ -102,4 +102,7 @@ only a Drive creation date. Pairing never deletes original files.
 
 For automatic uploads from Synology Photos, sync the NAS photo folders to the
 configured Drive root or its subfolders. No dedicated iPhone folder is required.
+When capture metadata is missing, the gallery uses a trailing `YYYY/MM`
+folder path before falling back to the Drive upload date. Month-only dates
+do not invent a day or trigger anniversary memories.
 Drive deletions are reflected in the gallery; this is not a second copy of the originals.

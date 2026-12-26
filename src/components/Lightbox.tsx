@@ -229,7 +229,7 @@ export function Lightbox({
                 </p>
                 <p className="truncate text-xs text-zinc-300">
                   {new Date(photo.takenAt).toLocaleDateString("cs-CZ", {
-                    day: "numeric",
+                    ...(photo.takenAt.length === 7 ? { timeZone: "UTC" } : { day: "numeric" }),
                     month: "long",
                     year: "numeric",
                   })}{" "}

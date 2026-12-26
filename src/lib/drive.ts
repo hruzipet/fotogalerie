@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
+  archiveMonth,
   getDataDir,
   getDb,
   getRootFolderId,
@@ -191,7 +192,7 @@ function driveItemToPhoto(item: DriveFileItem, folderId: string, folderPath: str
     sizeBytes: Number(item.size || 0),
     width: Number(meta?.width || 1600),
     height: Number(meta?.height || 1200),
-    takenAt: parseExifDate(imgMeta?.time, fallbackTime),
+    takenAt: parseExifDate(imgMeta?.time, archiveMonth(folderPath) ?? fallbackTime),
     createdAt: fallbackTime || new Date().toISOString(),
     cameraMake: imgMeta?.cameraMake || null,
     cameraModel: imgMeta?.cameraModel || null,

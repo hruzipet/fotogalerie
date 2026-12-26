@@ -167,8 +167,8 @@ test("Drive pairs Live Photos across separate syncs without duplicating the vide
   t.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("oauth2")) return Response.json({ access_token: "test", expires_in: 3600 });
     if (url.includes("/changes?")) return Response.json({ changes, newStartPageToken: "next" });
-    if (url.includes("/files/month?")) return Response.json({ name: "2026-12", parents: ["phone"] });
-    if (url.includes("/files/phone?")) return Response.json({ name: "iPhone", parents: ["root"] });
+    if (url.includes("/files/month?")) return Response.json({ name: "07", parents: ["phone"] });
+    if (url.includes("/files/phone?")) return Response.json({ name: "2022", parents: ["root"] });
     throw new Error("Unexpected URL");
   });
   await syncDriveChanges();
@@ -179,6 +179,10 @@ test("Drive pairs Live Photos across separate syncs without duplicating the vide
   assert.equal(hasIncrementalBaseline(), true);
   assert.deepEqual(queryPhotos({ folderId: "month" }).map(p => p.id).sort(), ["drv_clip", "drv_heic"]);
   assert.equal(getPhotoById("drv_heic")?.liveVideoId, "drv_motion");
+  assert.equal(getPhotoById("drv_clip")?.takenAt, "2022-07");
+  assert.equal(getPhotoById("drv_clip")?.createdAt, mov.createdTime);
+  assert.equal(getPhotoById("drv_heic")?.takenAt.slice(0, 7), "2022-08");
+  assert.equal(getPhotoById("drv_other")?.takenAt, image.createdTime);
   changes = [{ file: { ...mov, name: "unrelated.MOV" } }];
   await syncDriveChanges();
   assert.equal(getPhotoById("drv_heic")?.liveVideoId, null);
