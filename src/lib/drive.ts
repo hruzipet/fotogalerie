@@ -509,15 +509,15 @@ async function fetchDriveThumbnailInternal(
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
 
-    if (!metaRes.ok) return null;
-    const meta = (await metaRes.json()) as { thumbnailLink?: string };
+    if (metaRes.status === 429) return null;
+    const meta: { thumbnailLink?: string } = metaRes.ok ? await metaRes.json() : {};
     const imgRes = meta.thumbnailLink
       ? await fetch(meta.thumbnailLink.replace(/=s\d+$/, `=s${size}`), {
           headers: { Authorization: `Bearer ${accessToken}` },
         })
       : null;
     if (!imgRes?.ok) {
-      if (size !== 480 || (imgRes && imgRes.status !== 404)) return null;
+      if (size !== 480 || imgRes?.status === 429) return null;
       const jpeg = getDb().prepare(`
         SELECT 1 FROM photos WHERE drive_file_id=? AND mime_type='image/jpeg'
         AND size_bytes BETWEEN 1 AND 10485760

@@ -133,7 +133,8 @@ test("missing Drive preview is rebuilt from the JPEG and cached without EXIF", a
   assert.ok(template);
   upsertPhoto({ ...template, id: "preview", driveFileId: "preview", sizeBytes: original.length });
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url.includes("thumbnailLink")) return Response.json({});
+    if (url.includes("thumbnailLink")) return Response.json({ thumbnailLink: "https://example.invalid/preview" });
+    if (url.includes("example.invalid/preview")) return new Response(null, { status: 403 });
     if (url.includes("alt=media")) {
       downloads++;
       return new Response(new Uint8Array(original), { headers: { "Content-Type": "image/jpeg" } });
