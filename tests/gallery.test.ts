@@ -11,6 +11,8 @@ import {
   getPendingAiPhotos, queryPhotos, retagPhotos, saveAiEmbeddings, setSetting, updatePhotoTags, upsertPhoto,
 } from "../src/lib/db";
 import concepts from "../src/lib/clip-concepts.json";
+import { freeText } from "../src/lib/search";
+import { rankPhotos } from "../src/lib/semantic";
 import { getDriveThumbnail, hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
 import { buildZipResponse } from "../src/lib/media";
@@ -185,6 +187,23 @@ test("search matches whole word starts, Czech inflections and capture dates", ()
   assert.deepEqual(find("oles"), ["s1", "s2"]);
   assert.deepEqual(find("2"), []);
   assert.deepEqual(find("?!"), []);
+});
+
+test("content search only handles words that names, tags and dates cannot answer", () => {
+  assert.equal(freeText("dum 2024"), "dům");
+  assert.equal(freeText("cervene auto"), "červené auto");
+  assert.equal(freeText("psi na pláži"), undefined);
+  assert.equal(freeText("IMG_2024"), undefined);
+  const vector = (x: number, y: number) => {
+    const v = new Float32Array(512);
+    v.set([x, y]);
+    return v;
+  };
+  const photos = [["best", 0.31], ["close", 0.29], ["weak", 0.262]]
+    .map(([id, score]) => ({ id: String(id), embedding: vector(Number(score), 0) }));
+  assert.deepEqual(rankPhotos(vector(1, 0), [vector(0, 1)], photos), ["best", "close"]);
+  assert.deepEqual(rankPhotos(vector(1, 0), [vector(0, 1)], photos.slice(2)), []);
+  assert.deepEqual(queryPhotos({ folderId: "words", search: "dum 2024", contentIds: ["s1", "s2"] }).map(p => p.id), ["s2"]);
 });
 
 test("automatic tags come from the embedding, including already indexed photos", () => {

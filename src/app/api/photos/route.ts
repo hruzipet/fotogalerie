@@ -8,10 +8,13 @@ import {
   getGpsClusters,
   getMonthSummaries,
   getOnThisDayPhotos,
+  iterateEmbeddings,
   queryPhotos,
   type PhotoQueryOptions,
 } from "@/lib/db";
 import { geocodePlace, type GeocodedPlace } from "@/lib/geocode";
+import { freeText } from "@/lib/search";
+import { semanticSearch } from "@/lib/semantic";
 
 export async function GET(req: NextRequest) {
   ensureDemoSeeded();
@@ -52,7 +55,14 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Names and tags are exact; image content is searched only when they find nothing.
+  const text = !placeOnly && search ? freeText(search) : undefined;
+  const contentIds = text && countPhotos({ search: text }) === 0
+    ? await semanticSearch(text, iterateEmbeddings)
+    : undefined;
+
   const queryOpts: PhotoQueryOptions = {
+    contentIds,
     folderId: sp.get("folderId") || undefined,
     albumId: sp.get("albumId") || undefined,
     favoritesOnly: sp.get("favorites") === "1",
@@ -84,6 +94,7 @@ export async function GET(req: NextRequest) {
         month: sp.get("month") || undefined,
         mediaType,
         search: placeOnly ? undefined : search,
+        contentIds,
       })
     : undefined;
   const stats = includeMeta ? getGalleryStats() : undefined;

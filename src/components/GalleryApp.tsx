@@ -303,7 +303,7 @@ export function GalleryApp() {
       params.set("albumId", activeAlbumId);
     }
     if (tab === "curated") {
-      if (curatedFilter === "favorites") params.set("favorites", "1");
+      if (curatedFilter === "favorites" && !search.trim()) params.set("favorites", "1");
       if (curatedFilter === "gps") {
         params.set("hasGps", "1");
         if (mapLocation) {
@@ -392,7 +392,7 @@ export function GalleryApp() {
 
   useEffect(() => {
     setNextOffset(null);
-    const delay = search.trim() ? 150 : 0;
+    const delay = search.trim() ? 400 : 0;
     const t = setTimeout(() => {
       loadData();
     }, delay);
@@ -1429,9 +1429,10 @@ export function GalleryApp() {
                 onClick={() => {
                   setCuratedFilter("favorites");
                   setMapLocation(null);
+                  setSearch("");
                 }}
                 className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium ${
-                  curatedFilter === "favorites"
+                  curatedFilter === "favorites" && !search.trim()
                     ? "bg-rose-500 text-white"
                     : "bg-zinc-900 text-zinc-300 border border-zinc-800"
                 }`}

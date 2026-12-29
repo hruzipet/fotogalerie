@@ -16,7 +16,10 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  serverExternalPackages: ["node:sqlite"],
+  serverExternalPackages: ["node:sqlite", "onnxruntime-node"],
+  outputFileTracingIncludes: {
+    "/api/photos": ["./node_modules/onnxruntime-node/bin/**/linux/**"],
+  },
 };
 
 export default nextConfig;

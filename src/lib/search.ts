@@ -62,11 +62,45 @@ function words(text: string): string[] {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
+// The image model needs Czech diacritics, so words typed without them are restored from this list.
+const diacritics = new Map(
+  `dům domy chalupa kostel zámek mlýn věž most socha náměstí ulice silnice cesta řeka rybník potok vodopád
+  moře pláž skála jeskyně louka pole květina sníh sněhulák déšť mraky obloha měsíc hvězdy ohňostroj oheň táborák
+  štěně kočka kotě kůň kráva slepice kachna labuť pták žába motýl včela želva ještěrka zajíc králík křeček medvěd
+  žirafa jelen liška ježek třešně dýně chléb pečivo koláč cukroví perník víno káva polévka řízek náklaďák
+  koloběžka kočárek vrtulník loď člun sáně lyže míč trampolína houpačka pískoviště klavír flétna knížka obrázek
+  hračka medvídek počítač stůl židle gauč kuchyně dveře střecha komín lavička čepice brýle šaty kostým svíčka
+  dárek balónek stromeček vajíčko pomlázka mikuláš čert anděl červené červený červená modré modrý modrá zelené
+  zelený žluté žlutý bílé bílý černé černý růžové oranžové malý velký holčička babička děda máma táta vodě
+  stromě sněhu trávě tráva`
+    .split(/\s+/)
+    .map((word) => [words(word)[0], word] as const)
+);
+
+/**
+ * The part of a query that can be matched against image content, or undefined when
+ * tags, dates or file names answer it better.
+ */
+export function freeText(query: string): string | undefined {
+  const phrase: string[] = [];
+  let unknown = false;
+  for (const raw of query.trim().toLowerCase().split(/\s+/)) {
+    const [word, ...rest] = words(raw);
+    if (!word || /^(19|20)\d\d$/.test(word) || months.has(word)) continue;
+    if (rest.length || !/^\p{L}+$/u.test(word)) return undefined;
+    unknown ||= !wordForms.has(word) && !stopWords.has(word);
+    phrase.push(raw === word ? diacritics.get(word) ?? word : raw);
+  }
+  const text = phrase.join(" ");
+  return unknown && text.length >= 3 ? text : undefined;
+}
+
 export function searchContent(text: string): string {
   return ` ${words(text).join(" ")} `;
 }
 
-export function searchConditions(query: string, table: "p" | "photos") {
+/** Non-empty `contentIds` replace the word conditions; date conditions still apply. */
+export function searchConditions(query: string, table: "p" | "photos", contentIds?: string[]) {
   const conditions: string[] = [];
   const params: string[] = [];
   const matchAny = (needles: string[]) => {
@@ -87,6 +121,8 @@ export function searchConditions(query: string, table: "p" | "photos") {
     } else if (month) {
       conditions.push(`substr(${table}.taken_at, 6, 2) = ?`);
       params.push(month);
+    } else if (contentIds?.length) {
+      continue;
     } else if (forms) {
       matchAny(forms.map((form) => ` ${form} `));
     } else {
@@ -96,5 +132,9 @@ export function searchConditions(query: string, table: "p" | "photos") {
     }
   }
   if (!terms.length) conditions.push("0");
+  if (contentIds?.length) {
+    conditions.push(`${table}.id IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(contentIds));
+  }
   return { conditions, params };
 }

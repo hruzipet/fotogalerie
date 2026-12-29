@@ -385,11 +385,18 @@ export interface PhotoQueryOptions {
   startMonth?: string;
   sort?: "newest" | "oldest" | "largest";
   search?: string;
+  contentIds?: string[];
   limit?: number;
   offset?: number;
 }
 
-function addSearch(text: string, conditions: string[], params: (string | number)[], table: "p" | "photos") {
+function addSearch(
+  text: string,
+  conditions: string[],
+  params: (string | number)[],
+  table: "p" | "photos",
+  contentIds?: string[]
+) {
   const db = getDb();
   const missing = db.prepare(`
     SELECT p.id, concat_ws(' ', p.name, p.folder_path, p.taken_at, p.tags,
@@ -413,7 +420,7 @@ function addSearch(text: string, conditions: string[], params: (string | number)
     db.exec("ROLLBACK");
     throw error;
   }
-  const search = searchConditions(text, table);
+  const search = searchConditions(text, table, contentIds);
   conditions.push(...search.conditions);
   params.push(...search.params);
 }
@@ -476,7 +483,7 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
     params.push(`${mm}-${dd}`);
   }
   if (opts.search && opts.search.trim()) {
-    addSearch(opts.search, conditions, params, "p");
+    addSearch(opts.search, conditions, params, "p", opts.contentIds);
   }
 
   let joinClause = "";
@@ -729,6 +736,15 @@ export function saveAiEmbeddings(
   return updated;
 }
 
+export function* iterateEmbeddings(): Generator<{ id: string; embedding: Float32Array }> {
+  const rows = getDb()
+    .prepare("SELECT id, ai_embedding FROM photos WHERE is_live_companion = 0 AND ai_model = ? AND ai_embedding IS NOT NULL")
+    .iterate(CLIP_MODEL);
+  for (const row of rows) {
+    yield { id: String(row.id), embedding: new Float32Array(new Uint8Array(row.ai_embedding as Uint8Array).buffer) };
+  }
+}
+
 export function searchByEmbedding(vector: number[], limit = 60): Photo[] {
   const db = getDb();
   const rows = db
@@ -842,6 +858,7 @@ export function getFolders(opts?: {
   month?: string;
   mediaType?: "all" | "image" | "video";
   search?: string;
+  contentIds?: string[];
 }): FolderSummary[] {
   const db = getDb();
   const conds: string[] = ["is_live_companion = 0"];
@@ -862,7 +879,7 @@ export function getFolders(opts?: {
     conds.push("mime_type LIKE 'video/%'");
   }
   if (opts?.search && opts.search.trim()) {
-    addSearch(opts.search, conds, params, "photos");
+    addSearch(opts.search, conds, params, "photos", opts.contentIds);
   }
 
   const where = `WHERE ${conds.join(" AND ")}`;

@@ -67,6 +67,14 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   `na pláži`), a four-digit year and a Czech month name filter by capture date,
   and one- or two-letter terms must match a whole word. Saved searches are
   device-local. Only the explicit place mode sends text to Nominatim.
+- When names, folders and tags find nothing, the words are matched against the
+  image content (`dům`, `klavír`, `traktor`) with the local multilingual CLIP
+  text model baked into the image ([clip-ViT-B-32-multilingual-v1](https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1),
+  Apache-2.0). Nothing leaves the server. Results are approximate and need the
+  CLIP index; common words may be typed without diacritics. For local
+  development set `SEMANTIC_MODEL_DIR` to a folder with `model.onnx`,
+  `dense.safetensors`, `tokenizer.json` and `tokenizer_config.json` (URLs in
+  `Dockerfile`). Without it only names and tags are searched.
 - Automatic tags are computed on the server from stored CLIP embeddings. People,
   place, thing and activity tags are scored separately; a tag is kept only when
   it beats unrelated classes of its kind with at least 50% probability.
@@ -84,6 +92,7 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   restarting. Snapshots do not include the originals on Drive.
 
 Photo grids automatically load more items as you scroll on desktop and mobile.
+Searching from the favorites view looks through the whole library.
 Changing a filter starts a new result list. If a batch fails, retry it at the
 bottom of the grid without losing the photos already loaded.
 
