@@ -8,8 +8,9 @@ import JSZip from "jszip";
 import sharp from "sharp";
 import {
   addPhotosToAlbum, createAlbum, createShareLink, getDb, getFolders, getPhotoById,
-  getPendingAiPhotos, queryPhotos, saveAiEmbeddings, setSetting, updatePhotoTags, upsertPhoto,
+  getPendingAiPhotos, queryPhotos, retagPhotos, saveAiEmbeddings, setSetting, updatePhotoTags, upsertPhoto,
 } from "../src/lib/db";
+import concepts from "../src/lib/clip-concepts.json";
 import { getDriveThumbnail, hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
 import { buildZipResponse } from "../src/lib/media";
@@ -164,6 +165,53 @@ test("timeline jumps continue across months and years without changing exact fil
   assert.deepEqual(await list("startMonth=2025-01&limit=1&offset=1"), [2, "2024-12"]);
   assert.deepEqual(await list("startMonth=2025-01&sort=oldest"), [2, "2025-01", "2025-02"]);
   assert.deepEqual(await list("year=2025&month=01"), [1, "2025-01"]);
+});
+
+test("search matches whole word starts, Czech inflections and capture dates", () => {
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  const add = (id: string, name: string, takenAt: string, tags: string[]) => upsertPhoto({
+    ...template, id, driveFileId: id, name, takenAt, tags, folderId: "words", folderPath: "Olesnice",
+    cameraModel: null,
+  });
+  add("s1", "IMG_2024.jpg", "2025-07-10T12:00:00Z", ["pes", "pláž"]);
+  add("s2", "vylet.jpg", "2024-12-01T12:00:00Z", ["les"]);
+  const find = (search: string) => queryPhotos({ folderId: "words", search }).map(p => p.id).sort();
+  assert.deepEqual(find("les"), ["s2"]);
+  assert.deepEqual(find("psi na pláži"), ["s1"]);
+  assert.deepEqual(find("2024"), ["s2"]);
+  assert.deepEqual(find("červenec 2025"), ["s1"]);
+  assert.deepEqual(find("img_2024"), ["s1"]);
+  assert.deepEqual(find("oles"), ["s1", "s2"]);
+  assert.deepEqual(find("2"), []);
+  assert.deepEqual(find("?!"), []);
+});
+
+test("automatic tags come from the embedding, including already indexed photos", () => {
+  const { tags, vectors } = concepts;
+  const all = new Float32Array(new Uint8Array(Buffer.from(vectors, "base64")).buffer);
+  const embedding = Array.from(all.subarray(tags.indexOf("pes") * 512, (tags.indexOf("pes") + 1) * 512));
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  upsertPhoto({ ...template, id: "dog", driveFileId: "dog", isDemo: false });
+  saveAiEmbeddings("clip-ViT-B-32", [{ id: "dog", embedding }]);
+  assert.deepEqual(getPhotoById("dog")?.aiObjects, ["pes"]);
+  getDb().exec(`UPDATE photos SET ai_objects='["kůň"]' WHERE id='dog';
+    DELETE FROM settings WHERE key='clip_tags_version'`);
+  retagPhotos(getDb());
+  assert.deepEqual(getPhotoById("dog")?.aiObjects, ["pes"]);
+});
+
+test("a map marker opens exactly the photos it counts and no location is dropped", async () => {
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  for (let i = 0; i < 401; i++) {
+    upsertPhoto({ ...template, id: `spot${i}`, driveFileId: `spot${i}`, lat: 10 + i / 100, lng: 20 });
+  }
+  const response = await listPhotos(new NextRequest("https://example.invalid/api/photos?hasGps=1&lat=10.01&lng=20&meta=0"));
+  const data = await response.json();
+  assert.deepEqual(data.photos.map((p: { id: string }) => p.id), ["spot1"]);
+  assert.ok(data.clusters.length >= 401);
 });
 
 test("ZIP keeps all 101 files, including duplicate names", async () => {

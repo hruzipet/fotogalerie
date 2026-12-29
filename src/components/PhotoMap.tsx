@@ -31,9 +31,11 @@ export function PhotoMap({
       zoomControl: true,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-      maxZoom: 18,
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 19,
+      // OSM blocks tile requests without a referrer; send the origin only, despite the app-wide no-referrer.
+      referrerPolicy: "origin",
     }).addTo(map);
 
     const layer = L.layerGroup().addTo(map);

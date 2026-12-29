@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { CLIP_MODEL, CLIP_TAGS_VERSION, clipTags } from "./clip-tags";
+import { searchConditions, searchContent } from "./search";
 import type {
   Album,
   FolderSummary,
@@ -26,6 +28,34 @@ let dbInstance: DatabaseSync | null = null;
 export function archiveMonth(folderPath: string): string | undefined {
   const match = /(?:^|\/)((?:19|20)\d{2})\/(0[1-9]|1[0-2])$/.exec(folderPath);
   return match ? `${match[1]}-${match[2]}` : undefined;
+}
+
+// Recomputes automatic tags from stored embeddings whenever the classifier changes.
+export function retagPhotos(db: DatabaseSync): void {
+  const done = db.prepare("SELECT value FROM settings WHERE key='clip_tags_version'").get();
+  if (done?.value === CLIP_TAGS_VERSION) return;
+  const select = db.prepare(`
+    SELECT rowid AS row_id, ai_embedding FROM photos
+    WHERE rowid > ? AND ai_model = ? AND is_demo = 0 AND ai_embedding IS NOT NULL
+    ORDER BY rowid LIMIT 1000
+  `);
+  const update = db.prepare("UPDATE photos SET ai_objects = ?, ai_caption = ? WHERE rowid = ?");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    let last = 0;
+    for (let rows = select.all(last, CLIP_MODEL); rows.length; rows = select.all(last, CLIP_MODEL)) {
+      for (const row of rows) {
+        const tags = clipTags(new Float32Array(new Uint8Array(row.ai_embedding as Uint8Array).buffer));
+        update.run(JSON.stringify(tags), tags.join(", ") || null, row.row_id);
+        last = Number(row.row_id);
+      }
+    }
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('clip_tags_version', ?)").run(CLIP_TAGS_VERSION);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function getDb(): DatabaseSync {
@@ -190,6 +220,7 @@ export function getDb(): DatabaseSync {
       throw error;
     }
   }
+  retagPhotos(db);
   dbInstance = db;
   const reconcileVer = db
     .prepare("SELECT value FROM settings WHERE key = 'live_reconcile_version'")
@@ -358,10 +389,6 @@ export interface PhotoQueryOptions {
   offset?: number;
 }
 
-function normalizeSearch(text: string): string {
-  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-}
-
 function addSearch(text: string, conditions: string[], params: (string | number)[], table: "p" | "photos") {
   const db = getDb();
   const missing = db.prepare(`
@@ -373,12 +400,12 @@ function addSearch(text: string, conditions: string[], params: (string | number)
   const insert = db.prepare("INSERT OR REPLACE INTO photo_search VALUES (?, ?)");
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (!getSetting("search_initialized")) {
+    if (!getSetting("search_index_v2")) {
       db.exec("INSERT OR IGNORE INTO search_dirty SELECT id FROM photos");
-      setSetting("search_initialized", "1");
+      setSetting("search_index_v2", "1");
     }
     for (const row of missing.iterate()) {
-      insert.run(row.id, normalizeSearch(String(row.content)));
+      insert.run(row.id, searchContent(String(row.content)));
     }
     db.exec("DELETE FROM search_dirty");
     db.exec("COMMIT");
@@ -386,9 +413,9 @@ function addSearch(text: string, conditions: string[], params: (string | number)
     db.exec("ROLLBACK");
     throw error;
   }
-  const terms = normalizeSearch(text.trim()).split(/\s+/);
-  conditions.push(`${table}.id IN (SELECT photo_id FROM photo_search WHERE ${terms.map(() => "instr(content, ?) > 0").join(" AND ")})`);
-  params.push(...terms);
+  const search = searchConditions(text, table);
+  conditions.push(...search.conditions);
+  params.push(...search.params);
 }
 
 function buildPhotoWhere(opts: PhotoQueryOptions): {
@@ -410,9 +437,15 @@ function buildPhotoWhere(opts: PhotoQueryOptions): {
     conditions.push("p.lat IS NOT NULL AND p.lng IS NOT NULL");
   }
   if (opts.lat !== undefined && opts.lng !== undefined) {
-    const r = opts.radiusDeg ?? 0.02;
-    conditions.push("p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?");
-    params.push(opts.lat - r, opts.lat + r, opts.lng - r, opts.lng + r);
+    if (opts.hasGps && opts.radiusDeg === undefined) {
+      // Same cell as getGpsClusters, so a map marker opens exactly the photos it counts.
+      conditions.push("ROUND(p.lat, 2) = ? AND ROUND(p.lng, 2) = ?");
+      params.push(opts.lat, opts.lng);
+    } else {
+      const r = opts.radiusDeg ?? 0.02;
+      conditions.push("p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?");
+      params.push(opts.lat - r, opts.lat + r, opts.lng - r, opts.lng + r);
+    }
   }
   if (opts.mediaType === "image") {
     conditions.push("p.mime_type LIKE 'image/%'");
@@ -603,7 +636,6 @@ export function getGpsClusters(): GpsCluster[] {
       WHERE is_live_companion = 0 AND lat IS NOT NULL AND lng IS NOT NULL
       GROUP BY clat, clng
       ORDER BY cnt DESC
-      LIMIT 400
     `)
     .all() as { clat: number; clng: number; cnt: number; cover_id: string }[];
 
@@ -665,14 +697,12 @@ export function saveAiEmbeddings(
   items: {
     id: string;
     embedding: number[];
-    tags?: string[];
-    caption?: string;
   }[]
 ): number {
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE photos
-    SET ai_embedding = ?, ai_model = ?, ai_objects = ?, ai_caption = COALESCE(?, ai_caption), clip_retry_at=NULL
+    SET ai_embedding = ?, ai_model = ?, ai_objects = ?, ai_caption = ?, clip_retry_at=NULL
     WHERE id = ?
   `);
 
@@ -687,13 +717,8 @@ export function saveAiEmbeddings(
         continue;
       }
       const buf = Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
-      stmt.run(
-        buf,
-        model,
-        JSON.stringify(item.tags ?? []),
-        item.caption ?? null,
-        item.id
-      );
+      const tags = model === CLIP_MODEL ? clipTags(f32) : [];
+      stmt.run(buf, model, JSON.stringify(tags), tags.join(", ") || null, item.id);
       updated++;
     }
     db.exec("COMMIT");

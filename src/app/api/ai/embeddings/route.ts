@@ -7,8 +7,6 @@ export async function POST(req: NextRequest) {
     items?: {
       id: string;
       embedding: number[];
-      tags?: string[];
-      caption?: string;
     }[];
   };
 

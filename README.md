@@ -61,9 +61,18 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   without EXIF. A pilot allows 100 requests **in total**, including retries
   (three attempts per image). This is not a currency limit. Usage is persisted
   in SQLite, not in the provider account. Use **Pause** to stop new requests.
-- Local search matches all words across fields, including year, tags and Czech
-  descriptions, without diacritics. Saved searches are device-local. Only the
-  explicit place mode sends text to Nominatim.
+- Local search matches every query word from the start of a word (not inside it)
+  across file and folder names, your tags, automatic tags and Czech descriptions,
+  without diacritics. Common Czech inflections of tag words work (`psi`,
+  `na pláži`), a four-digit year and a Czech month name filter by capture date,
+  and one- or two-letter terms must match a whole word. Saved searches are
+  device-local. Only the explicit place mode sends text to Nominatim.
+- Automatic tags are computed on the server from stored CLIP embeddings; a tag
+  is kept only when it beats unrelated classes with at least 50% probability.
+  To change tags or prompts, edit `scripts/build_clip_concepts.py`, run it with
+  `.venv-ai/bin/python`, add word forms in `src/lib/search.ts` and bump
+  `CLIP_TAGS_VERSION` in `src/lib/clip-tags.ts`. Existing photos are retagged on
+  the next start without reindexing.
 - New links default to still previews with metadata stripped. Allowing originals
   enables videos and ZIP downloads and exposes embedded metadata. Revocation
   stops future server access, not copies already saved.

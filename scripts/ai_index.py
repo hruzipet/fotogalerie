@@ -2,7 +2,7 @@
 """
 Lokální CLIP indexátor pro Rodinnou Fotogalerii (Apple Silicon / CPU).
 - Umožňuje kdykoliv přerušit (Ctrl+C) a příště navázat přesně tam, kde skončil.
-- Počítá 512-dim CLIP embeddingy + české sémantické štítky (vyhledatelné ihned v galerii).
+- Počítá 512-dim CLIP embeddingy; české štítky z nich odvozuje server (src/lib/clip-tags.ts).
 """
 
 import io
@@ -12,7 +12,6 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import numpy as np
 import requests
 import torch
 from PIL import Image
@@ -21,53 +20,6 @@ from sentence_transformers import SentenceTransformer
 API_BASE = os.environ.get("GALLERY_API_URL", "http://127.0.0.1:3001").rstrip("/")
 API_HOST = os.environ.get("GALLERY_API_HOST", "").strip()
 BATCH_SIZE = int(os.environ.get("AI_BATCH_SIZE", "48"))
-
-CONCEPTS_CS = [
-    ("pes", "a photo of a dog"),
-    ("kočka", "a photo of a cat"),
-    ("moře", "sea ocean waves coast"),
-    ("pláž", "beach sand summer"),
-    ("západ slunce", "sunset golden sky"),
-    ("hory", "mountains hiking alpine"),
-    ("sníh", "snow winter landscape"),
-    ("les", "forest trees nature"),
-    ("jezero", "lake pond water"),
-    ("jezírko", "garden pond koi pond water"),
-    ("ryby", "fish koi pond"),
-    ("zahrada", "garden flowers backyard"),
-    ("vánoce", "christmas tree gifts lights"),
-    ("oslava", "birthday party cake celebration"),
-    ("rodina", "family group people smiling"),
-    ("děti", "children kids playing"),
-    ("jídlo", "food meal dinner restaurant"),
-    ("zmrzlina", "ice cream dessert"),
-    ("auto", "car vehicle road"),
-    ("kolo", "bicycle cycling"),
-    ("loď", "boat ship sailing"),
-    ("člun", "inflatable boat kayak dinghy raft"),
-    ("rybaření", "fishing rod fish lake"),
-    ("bazén", "swimming pool water"),
-    ("koupání", "swimming water summer"),
-    ("lyžování", "skiing snow ski slope"),
-    ("stan", "tent camping outdoors"),
-    ("kemp", "campsite caravan camping"),
-    ("dort", "birthday cake candles"),
-    ("grilování", "barbecue grill food outdoors"),
-    ("fotbal", "soccer football pitch"),
-    ("květiny", "flowers garden blossoms"),
-    ("duha", "rainbow sky"),
-    ("letadlo", "airplane airport flight"),
-    ("vlak", "train railway"),
-    ("kůň", "horse riding"),
-    ("portrét", "portrait face close-up"),
-    ("město", "city street buildings"),
-    ("hrad", "castle historical architecture"),
-    ("noc", "night dark city lights"),
-    ("sport", "sports football running"),
-    ("dovolená", "vacation travel hotel pool"),
-    ("svatba", "wedding bride groom"),
-    ("dokument", "document receipt text screenshot"),
-]
 
 stop_requested = False
 
@@ -98,11 +50,6 @@ def main():
     print(f"🚀 Načítám CLIP model na zařízení: {device} (API: {API_BASE})")
 
     img_model = SentenceTransformer("clip-ViT-B-32", device=device)
-    # Pre-encode English/visual concepts with the exact same CLIP text space
-    concept_texts = [en for _, en in CONCEPTS_CS]
-    concept_embs = img_model.encode(
-        concept_texts, convert_to_numpy=True, normalize_embeddings=True
-    )
 
     session = requests.Session()
     if API_HOST:
@@ -145,34 +92,13 @@ def main():
                 show_progress_bar=False,
             )
 
-            # Similarity matrix (N x C)
-            sims = embs @ concept_embs.T
+            # Tags are derived from the embedding by the server.
             for i, (pid, _) in enumerate(valid):
-                top_idx = np.argsort(sims[i])[::-1][:4]
-                tags = [
-                    CONCEPTS_CS[j][0]
-                    for j in top_idx
-                    if sims[i][j] >= 0.23
-                ]
-                payload_items.append(
-                    {
-                        "id": pid,
-                        "embedding": embs[i].tolist(),
-                        "tags": tags,
-                        "caption": ", ".join(tags) if tags else None,
-                    }
-                )
+                payload_items.append({"id": pid, "embedding": embs[i].tolist()})
 
         # A zero vector requests a retry instead of recording a successful embedding.
         for pid in skipped:
-            payload_items.append(
-                {
-                    "id": pid,
-                    "embedding": [0.0] * 512,
-                    "tags": [],
-                    "caption": None,
-                }
-            )
+            payload_items.append({"id": pid, "embedding": [0.0] * 512})
 
         if payload_items:
             post_res = session.post(
