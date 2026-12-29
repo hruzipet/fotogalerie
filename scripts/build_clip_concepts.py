@@ -58,27 +58,48 @@ CONCEPTS: dict[str, list[str]] = {
     "dokument": ["a photo of a paper document with text", "a screenshot of a phone app"],
 }
 
-# Classes that absorb photos showing none of the concepts above.
-BACKGROUND = [
-    "a photo", "a blurry photo", "a photo of an indoor room", "a photo of a person",
-    "a photo of an object", "a photo of a house", "a photo of a landscape",
-    "a photo of furniture", "a photo of a wall", "a photo of a toy",
-    "a photo of clothes", "a photo of tools and machines", "a photo of an animal",
-    "a photo of a zoo animal such as a deer, elephant or antelope", "a photo of bread and pastry",
-    "a photo of a finger covering the camera lens", "a photo of a church or a tower",
+GENERIC = [
+    "a photo", "a blurry photo", "a photo of a finger covering the camera lens",
+    "a photo of an object", "a photo of furniture", "a photo of a wall",
+    "a photo of tools and machines",
 ]
 
-# Tags that can describe the same photo must not compete with each other.
-GROUPS = [
-    ["moře", "pláž", "jezero", "koupání", "bazén", "jezírko", "dovolená"],
-    ["děti", "rodina", "oslava", "portrét", "svatba", "dort", "vánoce"],
-    ["hory", "sníh", "lyžování", "les", "západ slunce", "duha"],
-    ["loď", "člun", "rybaření", "jezero", "moře", "ryby", "jezírko"],
-    ["stan", "kemp"],
-    ["jídlo", "dort", "zmrzlina", "grilování"],
-    ["město", "hrad", "noc"],
-    ["sport", "fotbal", "lyžování", "kolo"],
-    ["zahrada", "květiny"],
+# A photo can show people, a place, a thing and an activity at once, so tags only
+# compete within one facet and against that facet's "none of these" classes.
+FACETS: list[tuple[list[str], list[str]]] = [
+    (
+        ["děti", "rodina", "portrét"],
+        ["a photo of an adult man", "a photo of an adult woman", "a group of adults",
+         "a photo of a landscape", "a photo of an animal", "a photo of food"],
+    ),
+    (
+        ["moře", "pláž", "hory", "les", "jezero", "jezírko", "sníh", "zahrada", "město", "hrad",
+         "noc", "západ slunce", "duha", "kemp", "květiny", "bazén"],
+        ["a photo of an indoor room", "a photo of a house", "a photo of a landscape",
+         "a photo of a church or a tower"],
+    ),
+    (
+        ["pes", "kočka", "ryby", "kůň", "auto", "kolo", "loď", "člun", "vlak", "letadlo", "stan",
+         "dort", "jídlo", "zmrzlina", "dokument"],
+        ["a photo of an indoor room", "a photo of a house", "a photo of a landscape",
+         "a photo of a person", "a photo of a toy", "a photo of clothes", "a photo of an animal",
+         "a photo of a zoo animal such as a deer, elephant or antelope",
+         "a photo of bread and pastry", "a photo of a church or a tower"],
+    ),
+    (
+        ["oslava", "svatba", "vánoce", "rybaření", "koupání", "lyžování", "grilování", "fotbal",
+         "sport", "dovolená"],
+        ["people posing for a photo", "people sitting at a table", "a child playing at home",
+         "people walking outdoors", "a photo of a person", "a photo of a landscape",
+         "a photo of an indoor room", "a photo of an animal"],
+    ),
+]
+
+# Related tags within a facet may describe the same photo.
+ALLIES = [
+    ["děti", "rodina", "portrét"], ["moře", "pláž"], ["jezero", "jezírko"], ["hory", "sníh", "les"],
+    ["zahrada", "květiny"], ["město", "hrad"], ["loď", "člun"], ["jídlo", "dort", "zmrzlina"],
+    ["sport", "fotbal", "lyžování"],
 ]
 
 
@@ -89,17 +110,30 @@ def main() -> None:
         mean = model.encode(prompts, normalize_embeddings=True).mean(axis=0)
         return mean / np.linalg.norm(mean)
 
+    tags = list(CONCEPTS)
+    assert sorted(t for facet, _ in FACETS for t in facet) == sorted(tags)
+    background = list(dict.fromkeys(GENERIC + [p for _, extra in FACETS for p in extra]))
     matrix = np.stack(
-        [encode(p) for p in CONCEPTS.values()] + [encode([p]) for p in BACKGROUND]
+        [encode(p) for p in CONCEPTS.values()] + [encode([p]) for p in background]
     ).astype("<f4")
+
+    # Class indices each tag has to beat, including its own.
+    rivals: dict[str, list[int]] = {}
+    for facet, extra in FACETS:
+        for tag in facet:
+            allies = {a for group in ALLIES if tag in group for a in group} - {tag}
+            rivals[tag] = [tags.index(t) for t in facet if t not in allies] + [
+                len(tags) + background.index(p) for p in GENERIC + extra
+            ]
+
     out = Path(__file__).resolve().parent.parent / "src/lib/clip-concepts.json"
     data = {
-        "tags": list(CONCEPTS),
-        "groups": GROUPS,
+        "tags": tags,
+        "rivals": [rivals[t] for t in tags],
         "vectors": base64.b64encode(matrix.tobytes()).decode("ascii"),
     }
     out.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"{out}: {len(CONCEPTS)} tags + {len(BACKGROUND)} background classes")
+    print(f"{out}: {len(tags)} tags + {len(background)} background classes")
 
 
 if __name__ == "__main__":

@@ -67,8 +67,9 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   `na pláži`), a four-digit year and a Czech month name filter by capture date,
   and one- or two-letter terms must match a whole word. Saved searches are
   device-local. Only the explicit place mode sends text to Nominatim.
-- Automatic tags are computed on the server from stored CLIP embeddings; a tag
-  is kept only when it beats unrelated classes with at least 50% probability.
+- Automatic tags are computed on the server from stored CLIP embeddings. People,
+  place, thing and activity tags are scored separately; a tag is kept only when
+  it beats unrelated classes of its kind with at least 50% probability.
   To change tags or prompts, edit `scripts/build_clip_concepts.py`, run it with
   `.venv-ai/bin/python`, add word forms in `src/lib/search.ts` and bump
   `CLIP_TAGS_VERSION` in `src/lib/clip-tags.ts`. Existing photos are retagged on
