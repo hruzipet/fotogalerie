@@ -22,6 +22,28 @@ import {
 import type { Photo, PhotoComment } from "@/lib/types";
 import { LivePhotoIcon } from "./LivePhotoIcon";
 
+// Blurred grid thumbnail (usually already cached) until the sharp copy arrives.
+function ProgressiveImage({ thumb, src, alt }: { thumb: string; src: string; alt: string }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <>
+      <img
+        src={thumb}
+        alt=""
+        aria-hidden
+        className={`absolute inset-0 h-full w-full object-contain blur-md transition-opacity delay-500 duration-300 ${loaded ? "opacity-0" : "opacity-100"}`}
+      />
+      <img
+        src={src}
+        alt={alt}
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={`relative h-full w-full object-contain transition-opacity duration-500 ${loaded ? "opacity-100" : "opacity-0"}`}
+      />
+    </>
+  );
+}
+
 interface LightboxProps {
   photos: Photo[];
   initialIndex: number;
@@ -65,6 +87,10 @@ export function Lightbox({
   const touchStartY = useRef<number | null>(null);
 
   const photo = photos[index];
+  const [originalId, setOriginalId] = useState("");
+  const [pinched, setPinched] = useState(false);
+  const mediaUrl = (id: string, kind: "file" | "thumb" = "file") =>
+    shareToken ? `/api/share/${shareToken}/photo/${id}/${kind}` : `/api/photos/${id}/${kind}`;
 
   useEffect(() => {
     const previous = document.documentElement.style.overflow;
@@ -107,13 +133,26 @@ export function Lightbox({
     const nextIdx = index < photos.length - 1 ? index + 1 : 0;
     const nextPhoto = photos[nextIdx];
     if (nextPhoto && !nextPhoto.mimeType.startsWith("video/")) {
-      const preloadUrl = shareToken
-        ? `/api/share/${shareToken}/photo/${nextPhoto.id}/file`
-        : `/api/photos/${nextPhoto.id}/file`;
       const img = new window.Image();
-      img.src = preloadUrl;
+      img.src = `${mediaUrl(nextPhoto.id)}?preview=1`;
     }
   }, [index, photos, shareToken]);
+
+  // The full original is only worth its size once the user zooms in.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const check = () => setPinched(viewport.scale > 1.2);
+    viewport.addEventListener("resize", check);
+    return () => viewport.removeEventListener("resize", check);
+  }, []);
+
+  useEffect(() => {
+    if (!photo || photo.mimeType.startsWith("video/") || !(zoomed || pinched)) return;
+    const img = new window.Image();
+    img.onload = () => setOriginalId(photo.id);
+    img.src = mediaUrl(photo.id);
+  }, [photo?.id, zoomed, pinched]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -146,16 +185,10 @@ export function Lightbox({
   if (!photo) return null;
 
   const isVideo = photo.mimeType.startsWith("video/");
-  const fileUrl = shareToken
-    ? `/api/share/${shareToken}/photo/${photo.id}/file`
-    : `/api/photos/${photo.id}/file`;
+  const fileUrl = mediaUrl(photo.id);
   const downloadUrl = `${fileUrl}?download=1`;
   const shareFile = prepared?.id === photo.id ? prepared.file : null;
-  const liveVideoUrl = photo.liveVideoId
-    ? shareToken
-      ? `/api/share/${shareToken}/photo/${photo.liveVideoId}/file`
-      : `/api/photos/${photo.liveVideoId}/file`
-    : null;
+  const liveVideoUrl = photo.liveVideoId ? mediaUrl(photo.liveVideoId) : null;
 
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault();
@@ -348,27 +381,27 @@ export function Lightbox({
             {prevPhoto && fading && (
               <img
                 key={`prev-${prevPhoto.id}`}
-                src={
-                  shareToken
-                    ? `/api/share/${shareToken}/photo/${prevPhoto.id}/file`
-                    : `/api/photos/${prevPhoto.id}/file`
-                }
+                src={`${mediaUrl(prevPhoto.id)}?preview=1`}
                 alt={prevPhoto.name}
                 className="pointer-events-none absolute max-h-full max-w-full object-contain opacity-0 transition-opacity duration-1000 ease-in-out"
               />
             )}
-            <img
+            <div
               key={photo.id}
-              src={fileUrl}
-              alt={photo.name}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 setZoomed((z) => !z);
               }}
-              className={`h-full w-full object-contain transition-transform duration-300 ease-in-out ${
+              className={`relative h-full w-full transition-transform duration-300 ease-in-out ${
                 zoomed ? "scale-150 cursor-zoom-out" : "scale-100 cursor-zoom-in"
               }`}
-            />
+            >
+              <ProgressiveImage
+                thumb={mediaUrl(photo.id, "thumb")}
+                src={originalId === photo.id ? fileUrl : `${fileUrl}?preview=1`}
+                alt={photo.name}
+              />
+            </div>
             {livePlaying && liveVideoUrl && (
               <video
                 key={`${photo.id}-live`}

@@ -15,7 +15,7 @@ import { freeText } from "../src/lib/search";
 import { rankPhotos } from "../src/lib/semantic";
 import { getDriveThumbnail, hasIncrementalBaseline, syncDriveChanges } from "../src/lib/drive";
 import { geminiStatus, processNextPhoto } from "../src/lib/gemini";
-import { buildZipResponse } from "../src/lib/media";
+import { buildZipResponse, servePhotoFile } from "../src/lib/media";
 import { NextRequest } from "next/server";
 import { GET as listPhotos } from "../src/app/api/photos/route";
 import { POST as openShare } from "../src/app/api/share/[token]/route";
@@ -231,6 +231,23 @@ test("a map marker opens exactly the photos it counts and no location is dropped
   const data = await response.json();
   assert.deepEqual(data.photos.map((p: { id: string }) => p.id), ["spot1"]);
   assert.ok(data.clusters.length >= 401);
+});
+
+test("the viewer preview is resized while downloads stay original", async t => {
+  const template = getPhotoById("drv_one");
+  assert.ok(template);
+  const photo = { ...template, id: "big", driveFileId: "big", isDemo: false, mimeType: "image/jpeg", name: "big.jpg" };
+  const fetched: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "test", expires_in: 3600 });
+    if (url.includes("thumbnailLink")) return Response.json({ thumbnailLink: "https://example.invalid/t=s220" });
+    fetched.push(url.includes("alt=media") ? "original" : url.slice(url.lastIndexOf("=") + 1));
+    return new Response(url.includes("alt=media") ? "original" : "resized");
+  });
+  assert.equal(await (await servePhotoFile(photo, false, null, true)).text(), "resized");
+  assert.equal(await (await servePhotoFile(photo, true, null, true)).text(), "original");
+  assert.equal(await (await servePhotoFile(photo, false)).text(), "original");
+  assert.deepEqual(fetched, ["s2048", "original", "original"]);
 });
 
 test("ZIP keeps all 101 files, including duplicate names", async () => {

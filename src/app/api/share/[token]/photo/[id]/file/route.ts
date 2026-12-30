@@ -38,5 +38,6 @@ export async function GET(
     if (isDownload) return new NextResponse("Preview only", { status: 403 });
     return sharedPreview(photo, 2048);
   }
-  return servePhotoFile(photo, isDownload, req.headers.get("range"));
+  const preview = req.nextUrl.searchParams.get("preview") === "1";
+  return servePhotoFile(photo, isDownload, req.headers.get("range"), preview);
 }

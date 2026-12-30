@@ -42,7 +42,8 @@ export async function servePhotoThumb(photo: Photo): Promise<NextResponse> {
 export async function servePhotoFile(
   photo: Photo,
   isDownload: boolean,
-  rangeHeader?: string | null
+  rangeHeader?: string | null,
+  preview = false
 ): Promise<NextResponse> {
   const disposition = isDownload
     ? `attachment; filename="${encodeURIComponent(photo.name)}"`
@@ -67,13 +68,15 @@ export async function servePhotoFile(
       /\.(heic|heif)$/i.test(photo.name) ||
       photo.mimeType === "image/heic" ||
       photo.mimeType === "image/heif";
-    if (isHeic) {
-      const preview = await getDriveThumbnail(photo.driveFileId, 2048);
-      if (preview) {
-        return new NextResponse(new Uint8Array(preview.buffer), {
+    // Originals are several MB, so the viewer asks for a screen-sized copy. GIFs would lose animation.
+    const isStill = photo.mimeType.startsWith("image/") && photo.mimeType !== "image/gif";
+    if (isHeic || (preview && isStill)) {
+      const resized = await getDriveThumbnail(photo.driveFileId, 2048);
+      if (resized) {
+        return new NextResponse(new Uint8Array(resized.buffer), {
           headers: {
-            "Content-Type": preview.contentType,
-            "Cache-Control": "private, max-age=86400",
+            "Content-Type": resized.contentType,
+            "Cache-Control": "private, max-age=604800",
           },
         });
       }

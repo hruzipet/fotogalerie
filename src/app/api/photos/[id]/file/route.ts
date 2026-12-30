@@ -13,5 +13,6 @@ export async function GET(
   }
 
   const isDownload = req.nextUrl.searchParams.get("download") === "1";
-  return servePhotoFile(photo, isDownload, req.headers.get("range"));
+  const preview = req.nextUrl.searchParams.get("preview") === "1";
+  return servePhotoFile(photo, isDownload, req.headers.get("range"), preview);
 }

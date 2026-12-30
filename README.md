@@ -96,6 +96,10 @@ Searching from the favorites view looks through the whole library.
 Changing a filter starts a new result list. If a batch fails, retry it at the
 bottom of the grid without losing the photos already loaded.
 
+The viewer shows the blurred grid thumbnail at once, then a 2048 px copy. The
+original is fetched when you zoom in or download it. Viewed copies are cached in
+`DATA_DIR/cache/thumbs` (roughly 0.5 MB each).
+
 ## iPhone
 
 Choose **Settings → Appearance → iPhone → View library** for a compact
