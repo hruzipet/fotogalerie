@@ -179,8 +179,10 @@ export function GalleryApp() {
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [activeAlbumId, setActiveAlbumId] = useState<string | null>(null);
   const [curatedFilter, setCuratedFilter] = useState<"favorites" | "gps">(
-    "favorites"
+    "gps"
   );
+  // A text search covers the whole library, so it replaces the map; a place search moves it instead.
+  const mapView = curatedFilter === "gps" && (!search.trim() || placeSearch);
   const [gpsClusters, setGpsClusters] = useState<GpsCluster[]>([]);
   const [mapLocation, setMapLocation] = useState<{
     lat: number;
@@ -304,7 +306,7 @@ export function GalleryApp() {
     }
     if (tab === "curated") {
       if (curatedFilter === "favorites" && !search.trim()) params.set("favorites", "1");
-      if (curatedFilter === "gps") {
+      if (mapView) {
         params.set("hasGps", "1");
         if (mapLocation) {
           params.set("lat", String(mapLocation.lat));
@@ -918,7 +920,7 @@ export function GalleryApp() {
               ["timeline", "Časová osa", Calendar],
               ["folders", "Složky Drive", Folder],
               ["albums", "Alba & Sdílení", Share2],
-              ["curated", "Oblíbené & Mapa", Heart],
+              ["curated", "Mapa & Oblíbené", Heart],
               ["settings", "Nastavení & Sync", Settings],
             ] as const
           ).map(([key, label, Icon]) => (
@@ -1427,6 +1429,19 @@ export function GalleryApp() {
             <div className="flex gap-2">
               <button
                 onClick={() => {
+                  setCuratedFilter("gps");
+                  if (!placeSearch) setSearch("");
+                }}
+                className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium ${
+                  mapView
+                    ? "bg-emerald-500 text-zinc-950"
+                    : "bg-zinc-900 text-zinc-300 border border-zinc-800"
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5" /> Mapa vzpomínek (GPS)
+              </button>
+              <button
+                onClick={() => {
                   setCuratedFilter("favorites");
                   setMapLocation(null);
                   setSearch("");
@@ -1439,18 +1454,8 @@ export function GalleryApp() {
               >
                 <Heart className="h-3.5 w-3.5" /> Oblíbené
               </button>
-              <button
-                onClick={() => setCuratedFilter("gps")}
-                className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium ${
-                  curatedFilter === "gps"
-                    ? "bg-emerald-500 text-zinc-950"
-                    : "bg-zinc-900 text-zinc-300 border border-zinc-800"
-                }`}
-              >
-                <MapPin className="h-3.5 w-3.5" /> Mapa vzpomínek (GPS)
-              </button>
             </div>
-            {curatedFilter === "gps" && (
+            {mapView && (
               <PhotoMap
                 clusters={gpsClusters}
                 selected={mapLocation}

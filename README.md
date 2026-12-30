@@ -92,7 +92,8 @@ persistent `DATA_DIR`. The release workflow publishes a commit-specific image ta
   restarting. Snapshots do not include the originals on Drive.
 
 Photo grids automatically load more items as you scroll on desktop and mobile.
-Searching from the favorites view looks through the whole library.
+The map and favorites tab opens on the map. Searching there looks through the
+whole library; a place search moves the map to the matched place.
 Changing a filter starts a new result list. If a batch fails, retry it at the
 bottom of the grid without losing the photos already loaded.
 
